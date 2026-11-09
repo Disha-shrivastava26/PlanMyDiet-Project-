@@ -1,0 +1,815 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import LandingPage from './LandingPage';
+import PlanDashboard from './PlanDashboard';
+import QuestionnaireNav from './QuestionnaireNav';
+import QuestionnaireStep from './QuestionnaireStep';
+import BmiAnalysisPage from './BmiAnalysisPage';
+import PlanReadyLoadingPage from './PlanReadyLoadingPage';
+import WeeklyGoalPage from './WeeklyGoalPage';
+import GroceryListPage from './GroceryListPage';
+import WeeklyFeedbackPage from './WeeklyFeedbackPage';
+import './Questionnaire.css';
+
+const STEPS = [
+  {
+    k: 'ageBracket',
+    q: 'What is your age?',
+    cat: 'YOUR PROFILE',
+    desc: 'Based on your age, we calibrate your baseline metabolic pacing and energy target.',
+    o: [['18-24', '18 – 24'], ['25-34', '25 – 34'], ['35-49', '35 – 49'], ['50+', '50+']]
+  },
+  {
+    k: 'sex',
+    q: 'What is your biological sex?',
+    cat: 'BIOMETRIC BASELINE',
+    desc: 'Biological sex helps calculate accurate resting metabolic rate (BMR) estimates.',
+    o: [['female', 'Female'], ['male', 'Male'], ['other', 'Non-binary / prefer not to say']]
+  },
+  {
+    k: 'heightCm',
+    q: 'What is your height?',
+    cat: 'BIOMETRICS',
+    desc: 'Height anchors the Mifflin-St Jeor formula for accurate baseline energy estimation.'
+  },
+  {
+    k: 'weightKg',
+    q: 'What is your current weight?',
+    cat: 'BIOMETRICS',
+    desc: 'Used to determine daily protein distribution, satiety quotient, and safe progression.'
+  },
+  {
+    k: 'bmi',
+    q: 'Your Metabolic Baseline & BMI',
+    cat: 'BIOMETRIC ANALYSIS',
+    desc: 'Calculated from your height and weight to calibrate healthy caloric distribution.'
+  },
+  {
+    k: 'sleep',
+    q: 'How many hours do you usually sleep?',
+    cat: 'LIFESTYLE',
+    desc: 'Sleep depth governs cortisol, ghrelin, and natural nighttime metabolic recovery.'
+  },
+  {
+    k: 'water',
+    q: 'What is your daily water intake?',
+    cat: 'LIFESTYLE',
+    desc: 'Hydration primes cellular digestion, nutrient transport, and satiety throughout your culinary day.'
+  },
+  {
+    k: 'activity',
+    q: 'Your daily activity level?',
+    cat: 'DAILY LIFESTYLE',
+    desc: 'Activity multiplier to balance study sessions, walking, and workout routines.',
+    o: [
+      ['sedentary', 'Sedentary (desk job, minimal motion)'],
+      ['light', 'Lightly active (1–3 days light exercise)'],
+      ['moderate', 'Moderately active (3–5 days workout)'],
+      ['very', 'Very active (6–7 days intensive training)']
+    ]
+  },
+  {
+    k: 'diet',
+    q: 'Which dietary framework fits you?',
+    cat: 'DIETARY FRAMEWORK',
+    desc: 'We only pick dishes aligned with your culinary framework.',
+    o: [
+      ['veg', 'Vegetarian (dairy & eggs ok)'],
+      ['nonveg', 'Non-vegetarian'],
+      ['vegan', '100% plant-based']
+    ]
+  },
+  {
+    k: 'exclusions',
+    q: 'Any allergies or foods to avoid?',
+    cat: 'FOOD RESTRICTIONS',
+    desc: 'We will automatically exclude these ingredients from all your weekly curated recipes and pantry checklists.',
+    m: ['peanuts', 'shellfish', 'dairy', 'gluten', 'soy', 'tree nuts', 'eggs', 'nightshades', 'pork']
+  }
+];
+
+function getOrCreateSessionId() {
+  try {
+    let id = localStorage.getItem('planmydiet_session_id');
+    if (!id || typeof id !== 'string' || id.length < 6) {
+      id = 'pmd_' + Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
+      localStorage.setItem('planmydiet_session_id', id);
+    }
+    return id;
+  } catch (e) {
+    return 'pmd_anon_' + Date.now();
+  }
+}
+
+export default function App() {
+  // Session Restoration State
+  const [sessionRestoring, setSessionRestoring] = useState(true);
+
+  // Questionnaire State
+  const [i, setI] = useState(-1);
+  const [a, setA] = useState(() => {
+    try {
+      const saved = localStorage.getItem('planmydiet_answers');
+      if (saved) return JSON.parse(saved);
+    } catch (e) {}
+    return {
+      ageBracket: '25-34',
+      sex: 'female',
+      heightCm: 175,
+      weightKg: 68,
+      goal: 'lose',
+      sleep: '7-8',
+      water: '2.0-3.0',
+      activity: 'moderate',
+      diet: 'veg',
+      exclusions: []
+    };
+  });
+
+  // Active Plan & Day
+  const [plan, setPlan] = useState(null);
+  const [d, setD] = useState(0);
+  const [viewingMeal, setViewingMeal] = useState(null);
+
+  // Grocery State
+  const [showGrocery, setShowGrocery] = useState(false);
+  const [groceryMeals, setGroceryMeals] = useState(() => {
+    try {
+      const saved = localStorage.getItem('planmydiet_grocery_meals');
+      return saved ? JSON.parse(saved) : [];
+    } catch (e) {
+      return [];
+    }
+  });
+  const [groceryServings, setGroceryServings] = useState(() => {
+    try {
+      const saved = localStorage.getItem('planmydiet_grocery_servings');
+      return saved ? Math.max(1, Number(saved) || 1) : 1;
+    } catch (e) {
+      return 1;
+    }
+  });
+  const [groceryChecked, setGroceryChecked] = useState(() => {
+    try {
+      const saved = localStorage.getItem('planmydiet_grocery_checked');
+      return saved ? JSON.parse(saved) : {};
+    } catch (e) {
+      return {};
+    }
+  });
+
+  // Food Logging State
+  const [foodLogs, setFoodLogs] = useState([]);
+
+  // Flow State
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [showLoading, setShowLoading] = useState(false);
+  const [showWeeklyGoal, setShowWeeklyGoal] = useState(false);
+  const [showFeedback, setShowFeedback] = useState(false);
+  const [weekNumber, setWeekNumber] = useState(1);
+
+  // Ref to track latest plan for hashchange parsing
+  const planRef = useRef(plan);
+  planRef.current = plan;
+  const dRef = useRef(d);
+  dRef.current = d;
+
+  const s = STEPS[i];
+  const set = (k, v) => {
+    setA(prev => {
+      const next = { ...prev, [k]: v };
+      try {
+        localStorage.setItem('planmydiet_answers', JSON.stringify(next));
+      } catch (e) {}
+      return next;
+    });
+  };
+
+  // Centralized API Caller with X-Session-Id
+  const call = useCallback(async (url, opt = {}) => {
+    const sessionId = getOrCreateSessionId();
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(opt.headers || {}),
+      'X-Session-Id': sessionId
+    };
+    const r = await fetch(url, { ...opt, headers });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || `Request failed with status ${r.status}`);
+    return j;
+  }, []);
+
+  // Parse Hash Route
+  const parseHashRoute = useCallback((hashStr, currentPlan) => {
+    const hash = (hashStr || '').replace(/^#\/?/, '').trim();
+    const parts = hash.split('/').filter(Boolean);
+    const primary = parts[0] || '';
+
+    if (primary === 'grocery') {
+      return { view: 'grocery' };
+    }
+    if (primary === 'feedback') {
+      return { view: 'feedback' };
+    }
+    if (primary === 'goal') {
+      return { view: 'goal' };
+    }
+    if (primary === 'loading') {
+      return { view: 'loading' };
+    }
+    if (primary === 'recipe' && parts[1] !== undefined && parts[2]) {
+      const dayIdx = parseInt(parts[1], 10);
+      const slot = parts[2];
+      return { view: 'recipe', dayIdx: isNaN(dayIdx) ? 0 : dayIdx, slot };
+    }
+    if (primary === 'dashboard') {
+      const dayIdx = parts[1] !== undefined ? parseInt(parts[1], 10) : 0;
+      return { view: 'dashboard', dayIdx: isNaN(dayIdx) ? 0 : dayIdx };
+    }
+    if (primary === 'questionnaire') {
+      const stepIdx = parts[1] !== undefined ? parseInt(parts[1], 10) : 0;
+      return { view: 'questionnaire', stepIdx: isNaN(stepIdx) ? 0 : stepIdx };
+    }
+
+    if (currentPlan) {
+      return { view: 'dashboard', dayIdx: 0 };
+    }
+    return { view: 'landing' };
+  }, []);
+
+  // Apply parsed route to React state
+  const applyRoute = useCallback((route, activePlan) => {
+    if (route.view === 'grocery') {
+      setShowGrocery(true);
+      setShowFeedback(false);
+      setShowWeeklyGoal(false);
+      setViewingMeal(null);
+    } else if (route.view === 'feedback') {
+      setShowFeedback(true);
+      setShowGrocery(false);
+      setShowWeeklyGoal(false);
+      setViewingMeal(null);
+    } else if (route.view === 'goal') {
+      setShowWeeklyGoal(true);
+      setShowGrocery(false);
+      setShowFeedback(false);
+      setViewingMeal(null);
+    } else if (route.view === 'recipe') {
+      setShowGrocery(false);
+      setShowFeedback(false);
+      setShowWeeklyGoal(false);
+      const targetDay = Math.max(0, Math.min(6, route.dayIdx));
+      setD(targetDay);
+      if (activePlan && activePlan.days && activePlan.days[targetDay]) {
+        const found = activePlan.days[targetDay].meals?.find(m => m.slot === route.slot);
+        if (found) {
+          setViewingMeal(found);
+        }
+      }
+    } else if (route.view === 'dashboard') {
+      setShowGrocery(false);
+      setShowFeedback(false);
+      setShowWeeklyGoal(false);
+      setViewingMeal(null);
+      const targetDay = Math.max(0, Math.min(6, route.dayIdx));
+      setD(targetDay);
+      setI(-1);
+    } else if (route.view === 'questionnaire') {
+      setShowGrocery(false);
+      setShowFeedback(false);
+      setShowWeeklyGoal(false);
+      setViewingMeal(null);
+      setI(Math.max(0, Math.min(STEPS.length - 1, route.stepIdx)));
+    } else if (route.view === 'landing') {
+      setShowGrocery(false);
+      setShowFeedback(false);
+      setShowWeeklyGoal(false);
+      setViewingMeal(null);
+      setI(-1);
+    }
+  }, []);
+
+  // RESTORE SESSION ON APP MOUNT
+  useEffect(() => {
+    let isMounted = true;
+
+    async function restoreSession() {
+      try {
+        const data = await call('/api/session');
+        if (!isMounted) return;
+
+        // Restore Profile / Questionnaire
+        if (data.session && data.session.profile) {
+          setA(prev => ({ ...prev, ...data.session.profile }));
+        }
+
+        // Restore Plan
+        const restoredPlan = data.plan || null;
+        if (restoredPlan) {
+          setPlan(restoredPlan);
+          planRef.current = restoredPlan;
+        }
+
+        // Restore Food Logs
+        if (Array.isArray(data.foodLogs)) {
+          setFoodLogs(data.foodLogs);
+        }
+
+        // Restore Grocery
+        if (data.groceryState) {
+          if (Array.isArray(data.groceryState.meals)) {
+            setGroceryMeals(data.groceryState.meals);
+            try { localStorage.setItem('planmydiet_grocery_meals', JSON.stringify(data.groceryState.meals)); } catch (e) {}
+          }
+          if (data.groceryState.servings) {
+            const s = Math.max(1, Number(data.groceryState.servings) || 1);
+            setGroceryServings(s);
+            try { localStorage.setItem('planmydiet_grocery_servings', String(s)); } catch (e) {}
+          }
+          if (data.groceryState.checked) {
+            setGroceryChecked(data.groceryState.checked);
+            try { localStorage.setItem('planmydiet_grocery_checked', JSON.stringify(data.groceryState.checked)); } catch (e) {}
+          }
+        }
+
+        // Determine Route
+        const currentHash = window.location.hash;
+        let route;
+        if (currentHash && currentHash !== '#' && currentHash !== '#/') {
+          route = parseHashRoute(currentHash, restoredPlan);
+        } else if (restoredPlan) {
+          // Existing user with active plan goes straight to dashboard!
+          route = { view: 'dashboard', dayIdx: 0 };
+          window.location.hash = '#/dashboard/0';
+        } else if (data.session && data.session.active_route) {
+          route = parseHashRoute(data.session.active_route, restoredPlan);
+        } else {
+          route = { view: 'landing' };
+        }
+
+        applyRoute(route, restoredPlan);
+      } catch (err) {
+        console.warn('Session restore note:', err);
+        // Fallback to local hash
+        const route = parseHashRoute(window.location.hash, null);
+        applyRoute(route, null);
+      } finally {
+        if (isMounted) setSessionRestoring(false);
+      }
+    }
+
+    restoreSession();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [call, parseHashRoute, applyRoute]);
+
+  // LISTEN TO HASH CHANGES (Back/Forward buttons)
+  useEffect(() => {
+    const handleHashChange = () => {
+      const route = parseHashRoute(window.location.hash, planRef.current);
+      applyRoute(route, planRef.current);
+
+      // Notify server of active route in background
+      call('/api/session/route', {
+        method: 'PATCH',
+        body: JSON.stringify({ active_route: window.location.hash })
+      }).catch(() => {});
+    };
+
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, [call, parseHashRoute, applyRoute]);
+
+  // AUTO-SAVE QUESTIONNAIRE PROGRESS
+  useEffect(() => {
+    if (sessionRestoring) return;
+    const timer = setTimeout(() => {
+      call('/api/session', {
+        method: 'POST',
+        body: JSON.stringify({
+          profile: a,
+          active_route: window.location.hash
+        })
+      }).catch(() => {});
+    }, 600);
+
+    return () => clearTimeout(timer);
+  }, [a, sessionRestoring, call]);
+
+  // GENERATE MEAL PLAN
+  const generate = async () => {
+    setBusy(true);
+    setShowLoading(true);
+    setErr('');
+    window.location.hash = '#/loading';
+    try {
+      const generatedPlan = await call('/api/plan', {
+        method: 'POST',
+        body: JSON.stringify(a)
+      });
+      setPlan(generatedPlan);
+      planRef.current = generatedPlan;
+    } catch (e) {
+      setErr(e.message);
+      setShowLoading(false);
+    }
+    setBusy(false);
+  };
+
+  // GENERATE NEXT WEEK AFTER FEEDBACK
+  const handleGenerateNextWeek = async (feedbackData) => {
+    setBusy(true);
+    setShowLoading(true);
+    setShowFeedback(false);
+    setErr('');
+    try {
+      // 1. Persist feedback to backend
+      await call('/api/feedback', {
+        method: 'POST',
+        body: JSON.stringify(feedbackData)
+      }).catch(() => {});
+
+      // 2. Generate new week plan
+      const generatedPlan = await call('/api/plan', {
+        method: 'POST',
+        body: JSON.stringify(a)
+      });
+      setPlan(generatedPlan);
+      planRef.current = generatedPlan;
+      setWeekNumber(prev => prev + 1);
+      try {
+        localStorage.removeItem('planmydiet_completed_meals');
+      } catch (e) {}
+      setD(0);
+      setShowWeeklyGoal(false);
+      window.location.hash = '#/dashboard/0';
+    } catch (e) {
+      setErr(e.message);
+    }
+    setShowLoading(false);
+    setBusy(false);
+  };
+
+  // FOOD LOGGING HANDLERS
+  const handleSaveFoodLog = async (logPayload) => {
+    try {
+      let savedLog;
+      if (logPayload.id) {
+        savedLog = await call(`/api/logs/${logPayload.id}`, {
+          method: 'PUT',
+          body: JSON.stringify(logPayload)
+        });
+        setFoodLogs(prev => prev.map(l => (l.id === logPayload.id ? savedLog : l)));
+      } else {
+        savedLog = await call('/api/logs', {
+          method: 'POST',
+          body: JSON.stringify(logPayload)
+        });
+        setFoodLogs(prev => [savedLog, ...prev]);
+      }
+
+      // Sync completed meal indicator for compatibility
+      try {
+        const key = `${savedLog.dayIdx}-${savedLog.slot}`;
+        const saved = JSON.parse(localStorage.getItem('planmydiet_completed_meals') || '{}');
+        saved[key] = true;
+        localStorage.setItem('planmydiet_completed_meals', JSON.stringify(saved));
+      } catch (e) {}
+
+      return savedLog;
+    } catch (err) {
+      console.error('Failed to save food log:', err);
+      throw err;
+    }
+  };
+
+  const handleDeleteFoodLog = async (logId) => {
+    try {
+      const toDelete = foodLogs.find(l => l.id === logId);
+      await call(`/api/logs/${logId}`, { method: 'DELETE' });
+      setFoodLogs(prev => prev.filter(l => l.id !== logId));
+
+      if (toDelete) {
+        try {
+          const key = `${toDelete.dayIdx}-${toDelete.slot}`;
+          const saved = JSON.parse(localStorage.getItem('planmydiet_completed_meals') || '{}');
+          delete saved[key];
+          localStorage.setItem('planmydiet_completed_meals', JSON.stringify(saved));
+        } catch (e) {}
+      }
+    } catch (err) {
+      console.error('Failed to delete food log:', err);
+      throw err;
+    }
+  };
+
+  // GROCERY LIST HANDLERS
+  const syncGroceryToServer = useCallback((meals, servings, checked) => {
+    call('/api/grocery/sync', {
+      method: 'POST',
+      body: JSON.stringify({ meals, servings, checked })
+    }).catch(() => {});
+  }, [call]);
+
+  const handleAddMealToGrocery = (mealObj) => {
+    const mealKey = mealObj.mealId || `${mealObj.dayIdx}-${mealObj.slot}`;
+    setGroceryMeals(prev => {
+      if (prev.some(m => (m.mealId || `${m.dayIdx}-${m.slot}`) === mealKey)) {
+        return prev;
+      }
+      const next = [...prev, { ...mealObj, mealId: mealKey }];
+      try { localStorage.setItem('planmydiet_grocery_meals', JSON.stringify(next)); } catch (e) {}
+      syncGroceryToServer(next, groceryServings, groceryChecked);
+      return next;
+    });
+  };
+
+  const handleRemoveMealFromGrocery = (mealKey) => {
+    setGroceryMeals(prev => {
+      const next = prev.filter(m => (m.mealId || `${m.dayIdx}-${m.slot}`) !== mealKey);
+      try { localStorage.setItem('planmydiet_grocery_meals', JSON.stringify(next)); } catch (e) {}
+      syncGroceryToServer(next, groceryServings, groceryChecked);
+      return next;
+    });
+  };
+
+  const handleToggleMealGrocery = (mealKey, meal, dayName) => {
+    setGroceryMeals(prev => {
+      const exists = prev.some(m => (m.mealId || `${m.dayIdx}-${m.slot}`) === mealKey);
+      let next;
+      if (exists) {
+        next = prev.filter(m => (m.mealId || `${m.dayIdx}-${m.slot}`) !== mealKey);
+      } else {
+        next = [...prev, { mealId: mealKey, slot: meal.slot, dayName, meal }];
+      }
+      try { localStorage.setItem('planmydiet_grocery_meals', JSON.stringify(next)); } catch (e) {}
+      syncGroceryToServer(next, groceryServings, groceryChecked);
+      return next;
+    });
+  };
+
+  const handleToggleGroceryChecked = (itemKey) => {
+    setGroceryChecked(prev => {
+      const next = { ...prev, [itemKey]: !prev[itemKey] };
+      try { localStorage.setItem('planmydiet_grocery_checked', JSON.stringify(next)); } catch (e) {}
+      syncGroceryToServer(groceryMeals, groceryServings, next);
+      return next;
+    });
+  };
+
+  const handleServingsChange = (val) => {
+    const s = Math.max(1, Math.min(12, val));
+    setGroceryServings(s);
+    try { localStorage.setItem('planmydiet_grocery_servings', String(s)); } catch (e) {}
+    syncGroceryToServer(groceryMeals, s, groceryChecked);
+  };
+
+  const handleClearGrocery = () => {
+    setGroceryMeals([]);
+    setGroceryChecked({});
+    try {
+      localStorage.removeItem('planmydiet_grocery_meals');
+      localStorage.removeItem('planmydiet_grocery_checked');
+    } catch (e) {}
+    syncGroceryToServer([], groceryServings, {});
+  };
+
+  // 0. Initial Restoration Screen
+  if (sessionRestoring) {
+    return (
+      <div className="pmd-restore-screen">
+        <div className="pmd-restore-card">
+          <div className="pmd-restore-brand">
+            <span role="img" aria-label="leaf">🌿</span>
+            <span>PlanMyDiet</span>
+          </div>
+          <div className="pmd-restore-spinner" />
+          <p className="pmd-restore-text">Restoring your personalized nutrition workspace…</p>
+          <p className="pmd-restore-subtext">Calibrating biometrics and meal rhythm</p>
+        </div>
+      </div>
+    );
+  }
+
+  // 1. Grocery List View
+  if (showGrocery) {
+    return (
+      <GroceryListPage
+        addedMeals={groceryMeals}
+        servings={groceryServings}
+        onServingsChange={handleServingsChange}
+        checkedItems={groceryChecked}
+        onToggleChecked={handleToggleGroceryChecked}
+        onRemoveMeal={handleRemoveMealFromGrocery}
+        onClearGrocery={handleClearGrocery}
+        onBack={() => {
+          setShowGrocery(false);
+          window.location.hash = `#/dashboard/${d}`;
+        }}
+      />
+    );
+  }
+
+  // 2. Loading & Plan Creation Milestone Page
+  if (showLoading) {
+    return (
+      <PlanReadyLoadingPage
+        busy={busy}
+        exclusions={a.exclusions}
+        onProceed={() => {
+          setShowLoading(false);
+          setShowWeeklyGoal(true);
+          window.location.hash = '#/goal';
+        }}
+        onBack={() => {
+          setShowLoading(false);
+          window.location.hash = '#/questionnaire/' + (STEPS.length - 1);
+        }}
+      />
+    );
+  }
+
+  // 3. Weekly Goal & Nutritional Strategy Page
+  if (showWeeklyGoal && plan) {
+    return (
+      <WeeklyGoalPage
+        plan={plan}
+        onStartPlan={() => {
+          setShowWeeklyGoal(false);
+          window.location.hash = '#/dashboard/0';
+        }}
+        onGrocery={() => {
+          window.location.hash = '#/grocery';
+        }}
+        onBack={() => {
+          setShowWeeklyGoal(false);
+          setShowLoading(true);
+          window.location.hash = '#/loading';
+        }}
+      />
+    );
+  }
+
+  // 4. Weekly Feedback & Progress Page
+  if (showFeedback && plan) {
+    const completedDict = (() => {
+      try {
+        const saved = localStorage.getItem('planmydiet_completed_meals');
+        return saved ? JSON.parse(saved) : {};
+      } catch (e) {
+        return {};
+      }
+    })();
+    return (
+      <WeeklyFeedbackPage
+        plan={plan}
+        completedMeals={completedDict}
+        onBack={() => {
+          setShowFeedback(false);
+          window.location.hash = `#/dashboard/${d}`;
+        }}
+        onGrocery={() => {
+          setShowFeedback(false);
+          window.location.hash = '#/grocery';
+        }}
+        onGenerateNextWeek={handleGenerateNextWeek}
+        weekNumber={weekNumber}
+      />
+    );
+  }
+
+  // 5. Interactive 7-Day Plan Dashboard
+  if (plan) {
+    return (
+      <PlanDashboard
+        plan={plan}
+        d={d}
+        setD={(newD) => {
+          setD(newD);
+          window.location.hash = `#/dashboard/${newD}`;
+        }}
+        onGrocery={() => {
+          window.location.hash = '#/grocery';
+        }}
+        onBack={() => {
+          setShowWeeklyGoal(true);
+          window.location.hash = '#/goal';
+        }}
+        busy={busy}
+        groceryMeals={groceryMeals}
+        onAddMealToGrocery={handleAddMealToGrocery}
+        onToggleMealGrocery={handleToggleMealGrocery}
+        onOpenFeedback={() => {
+          window.location.hash = '#/feedback';
+        }}
+        foodLogs={foodLogs}
+        onSaveFoodLog={handleSaveFoodLog}
+        onDeleteFoodLog={handleDeleteFoodLog}
+        viewingMeal={viewingMeal}
+        setViewingMeal={(m) => {
+          setViewingMeal(m);
+          if (m) {
+            window.location.hash = `#/recipe/${d}/${m.slot}`;
+          } else {
+            window.location.hash = `#/dashboard/${d}`;
+          }
+        }}
+        onNavigateRecipe={(targetD, targetSlot, targetMeal) => {
+          setD(targetD);
+          setViewingMeal(targetMeal);
+          window.location.hash = `#/recipe/${targetD}/${targetSlot}`;
+        }}
+      />
+    );
+  }
+
+  // 6. Landing Page
+  if (i < 0) {
+    return (
+      <LandingPage
+        onStart={() => {
+          setI(0);
+          window.location.hash = '#/questionnaire/0';
+        }}
+      />
+    );
+  }
+
+  // 7. Questionnaire Pages Flow
+  const ok =
+    s.k === 'bmi'
+      ? true
+      : s.m
+      ? true
+      : s.k === 'heightCm' || s.k === 'weightKg'
+      ? true
+      : !!a[s.k];
+  const last = i === STEPS.length - 1;
+
+  const navigateQuestionnaire = (stepIdx) => {
+    if (stepIdx < 0) {
+      setI(-1);
+      window.location.hash = '#/';
+    } else if (stepIdx < STEPS.length) {
+      setI(stepIdx);
+      window.location.hash = `#/questionnaire/${stepIdx}`;
+    }
+  };
+
+  return (
+    <div className="q-page-wrapper">
+      {/* Top Tracking Navigation Bar */}
+      <QuestionnaireNav
+        currentStep={i}
+        totalSteps={STEPS.length}
+        onBack={() => navigateQuestionnaire(i - 1)}
+        onHome={() => navigateQuestionnaire(-1)}
+      />
+
+      {/* Page Body: Special BMI Step vs Other Questions */}
+      {s.k === 'bmi' ? (
+        <BmiAnalysisPage
+          a={a}
+          set={set}
+          onNext={() => navigateQuestionnaire(i + 1)}
+          onBack={() => navigateQuestionnaire(i - 1)}
+        />
+      ) : (
+        <QuestionnaireStep
+          step={s}
+          stepIndex={i}
+          totalSteps={STEPS.length}
+          answers={a}
+          onChange={set}
+          error={err}
+        />
+      )}
+
+      {/* Sticky Bottom Continue Bar */}
+      <footer className="q-bottom-bar">
+        <div className="q-bottom-inner">
+          <div className="q-reassurance-text">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            </svg>
+            <span>Based on what you shared. Mindful nutrition pacing.</span>
+          </div>
+
+          <button
+            className="q-continue-btn"
+            disabled={!ok || busy}
+            onClick={() => (last ? generate() : navigateQuestionnaire(i + 1))}
+          >
+            <span>{last ? (busy ? 'Building your plan…' : 'Generate plan') : 'Continue'}</span>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="5" y1="12" x2="19" y2="12" />
+              <polyline points="12 5 19 12 12 19" />
+            </svg>
+          </button>
+        </div>
+      </footer>
+    </div>
+  );
+}

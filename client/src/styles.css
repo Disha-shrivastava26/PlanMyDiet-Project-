@@ -1,0 +1,75 @@
+:root{--bg:#fdf8ec;--card:#fff;--sand:#f6f1e7;--green:#133626;--rust:#9c3f22;--mint:#eef8f1;--muted:#5b6b62}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--green);font-family:Manrope,system-ui,sans-serif}
+h1,h2,h3{font-family:'Playfair Display',Georgia,serif;margin:.3em 0}.wrap{max-width:640px;margin:0 auto;padding:24px 16px 90px}
+.eyebrow{display:inline-block;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--rust);background:#fde9e0;border-radius:99px;padding:4px 12px}
+.card{background:var(--card);border-radius:24px;padding:20px;box-shadow:0 6px 24px #0001;margin:14px 0}
+.opt{display:block;width:100%;text-align:left;background:var(--sand);border:1.5px solid transparent;border-radius:16px;padding:14px 16px;margin:8px 0;font:inherit;color:inherit;cursor:pointer}
+.opt.on{background:var(--mint);border-color:var(--green)}.bar{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #0001;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.btn{background:var(--green);color:#fff;border:0;border-radius:99px;padding:12px 26px;font:600 14px Manrope;cursor:pointer}.btn.ghost{background:var(--sand);color:var(--green)}.btn:disabled{opacity:.4}
+.tabs{display:flex;gap:6px;overflow-x:auto}.tabs button{border:0;border-radius:99px;padding:8px 14px;background:var(--sand);font:inherit;color:inherit;cursor:pointer}.tabs .on{background:var(--green);color:#fff}
+.pill{background:var(--sand);border-radius:99px;padding:3px 10px;font-size:12px;margin-left:6px}.muted{color:var(--muted);font-size:13px}.row{display:flex;justify-content:space-between;gap:8px;padding:6px 0}
+input[type=range]{width:100%}.big{font:700 44px 'Playfair Display',serif}
+
+/* Session Restoration Splash Screen */
+.pmd-restore-screen {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #FAF6EF;
+  font-family: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
+  padding: 20px;
+}
+
+.pmd-restore-card {
+  background: #FFFFFF;
+  border: 1px solid #EAE1D2;
+  border-radius: 24px;
+  padding: 40px 32px;
+  max-width: 420px;
+  width: 100%;
+  text-align: center;
+  box-shadow: 0 12px 36px rgba(19, 54, 38, 0.06);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.pmd-restore-brand {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 26px;
+  font-weight: 700;
+  color: #133626;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pmd-restore-spinner {
+  width: 38px;
+  height: 38px;
+  border: 3.5px solid #E6F5EC;
+  border-top-color: #133626;
+  border-radius: 50%;
+  animation: pmdSpin 0.9s cubic-bezier(0.5, 0.1, 0.5, 0.9) infinite;
+  margin: 12px 0 4px 0;
+}
+
+@keyframes pmdSpin {
+  to { transform: rotate(360deg); }
+}
+
+.pmd-restore-text {
+  font-size: 14.5px;
+  color: #56655C;
+  line-height: 1.5;
+  margin: 0;
+  font-weight: 500;
+}
+
+.pmd-restore-subtext {
+  font-size: 12px;
+  color: #7A8B80;
+  margin: 0;
+}

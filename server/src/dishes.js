@@ -1,0 +1,17 @@
+import fs from 'fs';import {parse} from 'csv-parse/sync';
+const rows=parse(fs.readFileSync(new URL('../data/Indian_Food_Nutrition_Processed.csv',import.meta.url)),{columns:true,trim:true});
+const EXC=/tea|coffee|juice|shake|smoothie|drink|cooler|lassi|punch|soup|consomme|stock|sauce|chutney|masala|pickle|jam|squash|syrup|candy|ice cream|cake|cookie|biscuit|halwa|burfi|ladoo|kheer|pudding|custard|toffee|sherbet|cocoa|water|dressing|mayonnaise|pastry|\bpie\b|tart|jalebi|payasam|frosting|chikki|phirni|\bsev\b|chiwda|nog|gin\b/i;
+const DAIRY=/paneer|milk|curd|dahi|yogurt|raita|cheese|butter|ghee|cream|khoa|malai/i,EGG=/egg|omelet|omlet|anda/i,NV=/chicken|mutton|fish|prawn|meat|keema|lamb|crab|bacon|ham\b|salami|sausage/i;
+const AL={peanuts:/peanut|moongfali|groundnut/i,shellfish:/prawn|shrimp|crab|lobster/i,dairy:DAIRY,gluten:/wheat|atta|roti|chapati|parantha|paratha|poori|bhatura|suji|semolina|rava|maida|bread|sandwich|pasta|macaroni|spaghetti|noodle|upma|daliya/i,soy:/soy|tofu|nutrinugget/i,'tree nuts':/almond|cashew|walnut|pistachio|badam|kaju/i,eggs:EGG,nightshades:/tomato|potato|aloo|brinjal|baingan|capsicum|chilli|mirch/i,pork:/pork|bacon|ham\b|sausage/i};
+const BASE=/roti|chapati|poori|puri|bhatura|naan|kulcha|phulka|^(plain|steamed|boiled) rice|jeera rice/i,COMP=/poha|upma|idli|dosa|uttapam|khichdi|khichri|khitchdi|pulao|biryani|sandwich|parantha|paratha|cheela|chilla|daliya|porridge|oats|omelet|omlet|sprouts|roll/i,SIDE=/raita|salad|sabzi|sabji|subji|fry|poriyal|thoran/i,MAIN=/dal|dhal|curry|kadhi|paneer|egg|chicken|fish|rajma|chole|chana|sambar|korma|masoor|moong|matar|kofta|palak|saag|bhurji|tikka/i;
+const BF=/poha|upma|idli|dosa|uttapam|parantha|paratha|sandwich|cheela|chilla|daliya|porridge|omelet|omlet|toast|sprouts|raita|egg|anda|curd|dahi/i,SERV={base:80,complete:200,main:150,side:100,none:100};
+const docs=rows.map((r,idx)=>{const name=r['Dish Name'].replace(/\s+/g,' ').trim(),n=k=>+r[k]||0;
+ const per={kcal:n('Calories (kcal)'),protein:n('Protein (g)'),carb:n('Carbohydrates (g)'),fat:n('Fats (g)'),fibre:n('Fibre (g)')};
+ const ratio=per.kcal/(4*per.carb+4*per.protein+9*per.fat||1),ok=ratio>=.85&&ratio<=1.15&&per.fat<=40;
+ const role=EXC.test(name)?'none':BASE.test(name)?'base':COMP.test(name)?'complete':SIDE.test(name)?'side':MAIN.test(name)?'main':'none';
+ const diet=NV.test(name)?'non_vegetarian':EGG.test(name)?'eggetarian':DAIRY.test(name)?'vegetarian':'vegan';
+ const courses=role==='complete'||role==='base'||BF.test(name)?[...(BF.test(name)?['breakfast']:[]),...(/poha|upma|idli|dosa|uttapam|cheela|chilla|daliya|porridge|omelet|omlet|toast|sandwich/i.test(name)?[]:['lunch','dinner'])]:['lunch','dinner'];
+ return{id:String(idx),name,per100g:per,quality:ok?'ok':'suspect',role,courses,diet,allergens:Object.keys(AL).filter(k=>AL[k].test(name)),servingGrams:SERV[role]}});
+export const ALL_DISHES=docs;
+export const USABLE=docs.filter(d=>d.quality==='ok'&&d.role!=='none');
+export const stats=()=>({total:docs.length,suspect:docs.filter(d=>d.quality!=='ok').length,usable:USABLE.length,byRole:Object.fromEntries(['base','complete','main','side'].map(r=>[r,USABLE.filter(d=>d.role===r).length]))});
