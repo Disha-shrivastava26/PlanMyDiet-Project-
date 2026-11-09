@@ -1,2 +1,2 @@
 # PlanMyDiet-Project-
-AI-powered vegetarian meal planning app with personalized nutrition goals and weekly tracking.
+AI-powered WeekWise meal planning app with personalized nutrition goals and weekly tracking.
