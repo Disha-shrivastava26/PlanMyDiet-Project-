@@ -1,8 +1,100 @@
 import React, { useState } from 'react';
 import './WeeklyFeedbackPage.css';
 
+const DAY_NAMES = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+const SLOTS = ['breakfast', 'lunch', 'dinner'];
+
+function cleanDishName(name) {
+  if (!name) return '';
+  return String(name).replace(/\s*\([^)]*\)/g, '').trim();
+}
+
+function getPlannedPrimaryName(meal) {
+  if (!meal) return 'Planned Meal';
+  const item = meal.items?.find(it => it.role === 'main' || it.role === 'complete') || meal.items?.[0];
+  return cleanDishName(item?.name || 'Planned Meal');
+}
+
+function getMealSlotRhythmStatus(dayIdx, slot, plan, effectiveFoodLogs = [], completedMeals = {}) {
+  const day = plan?.days?.[dayIdx];
+  const plannedMeal = day?.meals?.find(m => m.slot === slot);
+  const plannedPrimary = getPlannedPrimaryName(plannedMeal);
+
+  // 1. Look for actual food log
+  const log = (effectiveFoodLogs || []).find(
+    l => Number(l.dayIdx) === Number(dayIdx) && l.slot === slot
+  );
+  const isDirectlyCompleted = Boolean(completedMeals[`${dayIdx}-${slot}`]);
+
+  // If neither log nor direct completion exists -> unlogged
+  if (!log && !isDirectlyCompleted) {
+    return {
+      status: 'unlogged',
+      label: 'Not Logged',
+      dishName: plannedPrimary
+    };
+  }
+
+  // If an actual log exists
+  if (log) {
+    // Explicit custom flag (user-substituted meal)
+    if (log.isCustom === true) {
+      return {
+        status: 'user_eaten',
+        label: 'User-Eaten Meal',
+        dishName: cleanDishName(log.mealTitle) || 'Substituted Meal'
+      };
+    }
+
+    // Explicit recommended/planned meal log
+    if (log.isCustom === false) {
+      return {
+        status: 'app_plan',
+        label: 'App Plan Meal',
+        dishName: cleanDishName(log.mealTitle) || plannedPrimary
+      };
+    }
+
+    // If isCustom was not explicitly set (e.g. legacy log), compare names
+    if (plannedMeal) {
+      const plannedItemNames = (plannedMeal.items || [])
+        .map(it => cleanDishName(it.name).toLowerCase())
+        .filter(Boolean);
+      const plannedPrimaryLower = plannedPrimary.toLowerCase();
+      const loggedTitleLower = cleanDishName(log.mealTitle || '').toLowerCase();
+
+      const matchesPlanned = (
+        (plannedPrimaryLower && (loggedTitleLower.includes(plannedPrimaryLower) || plannedPrimaryLower.includes(loggedTitleLower))) ||
+        plannedItemNames.some(p => loggedTitleLower.includes(p) || p.includes(loggedTitleLower))
+      );
+
+      if (!matchesPlanned && loggedTitleLower && !loggedTitleLower.includes('nutritious')) {
+        return {
+          status: 'user_eaten',
+          label: 'User-Eaten Meal',
+          dishName: cleanDishName(log.mealTitle) || 'Substituted Meal'
+        };
+      }
+    }
+
+    return {
+      status: 'app_plan',
+      label: 'App Plan Meal',
+      dishName: cleanDishName(log.mealTitle) || plannedPrimary
+    };
+  }
+
+  // If no log in foodLogs but marked completed directly via checkbox / mark-as-eaten
+  return {
+    status: 'app_plan',
+    label: 'App Plan Meal',
+    dishName: plannedPrimary
+  };
+}
+
 export default function WeeklyFeedbackPage({
   plan,
+  foodLogs = [],
   completedMeals = {},
   onBack,
   onGrocery,
@@ -11,10 +103,60 @@ export default function WeeklyFeedbackPage({
 }) {
   const T = plan?.targets || { kcal: 2150, proteinG: 135 };
 
-  // Calculate actual completion stats
+  // Calculate effective food logs (safely falling back to storage if needed)
+  const effectiveFoodLogs = (Array.isArray(foodLogs) && foodLogs.length > 0)
+    ? foodLogs
+    : (() => {
+        try {
+          const key = plan?.planId ? `planmydiet_food_logs_${plan.planId}` : 'planmydiet_food_logs';
+          const saved = localStorage.getItem(key) || localStorage.getItem('planmydiet_food_logs');
+          return saved ? JSON.parse(saved) : [];
+        } catch (e) {
+          return [];
+        }
+      })();
+
+  // Evaluate rhythm status for all 21 slots
   const totalPlannedMeals = 21;
-  const completedCount = Object.keys(completedMeals).filter(k => completedMeals[k]).length;
+  const rhythmMatrix = DAY_NAMES.map((_, dayIdx) => {
+    return SLOTS.map(slot => {
+      return {
+        dayIdx,
+        slot,
+        ...getMealSlotRhythmStatus(dayIdx, slot, plan, effectiveFoodLogs, completedMeals)
+      };
+    });
+  });
+
+  // Flat list of all 21 slots
+  const allSlotStatuses = rhythmMatrix.flat();
+  const appPlanCount = allSlotStatuses.filter(s => s.status === 'app_plan').length;
+  const userEatenCount = allSlotStatuses.filter(s => s.status === 'user_eaten').length;
+  const completedCount = appPlanCount + userEatenCount;
   const completionPct = Math.round((completedCount / totalPlannedMeals) * 100);
+
+  // Days tracked: count of days with at least 1 eaten meal
+  const trackedDaysCount = rhythmMatrix.filter(daySlots =>
+    daySlots.some(s => s.status === 'app_plan' || s.status === 'user_eaten')
+  ).length;
+  const trackedPct = Math.round((trackedDaysCount / 7) * 100);
+
+  // Top Comfort Dish: find the most frequently eaten dish across all completed meals
+  const dishCounts = {};
+  allSlotStatuses.forEach(s => {
+    if (s.status === 'app_plan' || s.status === 'user_eaten') {
+      const dish = s.dishName || 'Paneer Bhurji';
+      dishCounts[dish] = (dishCounts[dish] || 0) + 1;
+    }
+  });
+  const countedDishes = Object.entries(dishCounts);
+  let topComfortDishName = 'Paneer Bhurji';
+  let topComfortDishCount = 3;
+  if (countedDishes.length > 0) {
+    countedDishes.sort((a, b) => b[1] - a[1]);
+    topComfortDishName = countedDishes[0][0];
+    topComfortDishCount = countedDishes[0][1];
+  }
 
   // Weekly macro totals
   const weeklyTargetKcal = T.kcal * 7;
@@ -22,7 +164,7 @@ export default function WeeklyFeedbackPage({
   const targetCarbs = Math.round((T.kcal * 0.5) / 4);
   const weeklyTargetCarbs = targetCarbs * 7;
 
-  // Sum actual completed nutrition
+  // Sum actual completed nutrition from logs or completed planned meals
   let actualKcal = 0;
   let actualProtein = 0;
   let actualCarbs = 0;
@@ -30,26 +172,34 @@ export default function WeeklyFeedbackPage({
   if (plan?.days) {
     plan.days.forEach((day, dIdx) => {
       (day.meals || []).forEach(m => {
-        if (completedMeals[`${dIdx}-${m.slot}`]) {
-          const k = Number(m.totals?.kcal || 0);
-          const p = Number(m.totals?.proteinG || 0);
-          const c = Number(m.totals?.carbsG || (k * 0.5) / 4);
-          actualKcal += k;
-          actualProtein += p;
-          actualCarbs += c;
+        const slotStatus = rhythmMatrix[dIdx]?.find(s => s.slot === m.slot);
+        if (slotStatus && (slotStatus.status === 'app_plan' || slotStatus.status === 'user_eaten')) {
+          const log = effectiveFoodLogs.find(l => Number(l.dayIdx) === Number(dIdx) && l.slot === m.slot);
+          if (log && log.totals) {
+            actualKcal += Number(log.totals.kcal || 0);
+            actualProtein += Number(log.totals.proteinG || 0);
+            actualCarbs += Number(log.totals.carbsG || (Number(log.totals.kcal || 0) * 0.5) / 4);
+          } else {
+            const k = Number(m.totals?.kcal || 0);
+            const p = Number(m.totals?.proteinG || 0);
+            const c = Number(m.totals?.carbsG || (k * 0.5) / 4);
+            actualKcal += k;
+            actualProtein += p;
+            actualCarbs += c;
+          }
         }
       });
     });
   }
 
-  // If all completed, ensure realistic values
-  const displayKcal = actualKcal > 0 ? Math.round(actualKcal) : weeklyTargetKcal;
-  const displayProtein = actualProtein > 0 ? Math.round(actualProtein) : weeklyTargetProtein;
-  const displayCarbs = actualCarbs > 0 ? Math.round(actualCarbs) : weeklyTargetCarbs;
+  // If meals were completed, calculate actual intake; otherwise 0
+  const displayKcal = actualKcal > 0 ? Math.round(actualKcal) : (completedCount === 0 ? 0 : weeklyTargetKcal);
+  const displayProtein = actualProtein > 0 ? Math.round(actualProtein) : (completedCount === 0 ? 0 : weeklyTargetProtein);
+  const displayCarbs = actualCarbs > 0 ? Math.round(actualCarbs) : (completedCount === 0 ? 0 : weeklyTargetCarbs);
 
-  const calPct = Math.min(100, Math.round((displayKcal / weeklyTargetKcal) * 100));
-  const proPct = Math.min(100, Math.round((displayProtein / weeklyTargetProtein) * 100));
-  const carbPct = Math.min(100, Math.round((displayCarbs / weeklyTargetCarbs) * 100));
+  const calPct = weeklyTargetKcal > 0 ? Math.min(100, Math.round((displayKcal / weeklyTargetKcal) * 100)) : 0;
+  const proPct = weeklyTargetProtein > 0 ? Math.min(100, Math.round((displayProtein / weeklyTargetProtein) * 100)) : 0;
+  const carbPct = weeklyTargetCarbs > 0 ? Math.min(100, Math.round((displayCarbs / weeklyTargetCarbs) * 100)) : 0;
 
   // Extract representative dishes from plan for satisfaction rating
   const extractedDishes = [];
@@ -141,8 +291,6 @@ export default function WeeklyFeedbackPage({
     }
   };
 
-  const DAY_NAMES = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
-
   return (
     <div className="wfp-wrapper">
       <div className="wfp-container">
@@ -231,8 +379,8 @@ export default function WeeklyFeedbackPage({
                   <line x1="3" y1="10" x2="21" y2="10" />
                 </svg>
               </div>
-              <div className="wfp-stat-val">7 of 7</div>
-              <div className="wfp-stat-sub">100% weekly check-in</div>
+              <div className="wfp-stat-val">{trackedDaysCount} of 7</div>
+              <div className="wfp-stat-sub">{trackedPct}% weekly check-in</div>
             </div>
 
             <div className="wfp-stat-box">
@@ -257,8 +405,8 @@ export default function WeeklyFeedbackPage({
                   <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
                 </svg>
               </div>
-              <div className="wfp-stat-val">Paneer Bhurji</div>
-              <div className="wfp-stat-sub">Cooked & savored 3x</div>
+              <div className="wfp-stat-val">{topComfortDishName}</div>
+              <div className="wfp-stat-sub">Cooked & savored {topComfortDishCount}x</div>
             </div>
 
             <div className="wfp-stat-box">
@@ -277,34 +425,57 @@ export default function WeeklyFeedbackPage({
           {/* Daily Meal Rhythm Table */}
           <div className="wfp-rhythm-section">
             <div className="wfp-rhythm-head">
-              <span className="wfp-rhythm-title">Daily Meal Rhythm</span>
-              <span className="wfp-rhythm-sub">Breakfast · Lunch · Dinner</span>
+              <span className="wfp-rhythm-title">DAILY MEAL RHYTHM</span>
+              <div className="wfp-rhythm-legend" role="note" aria-label="Meal Status Legend">
+                <div className="wfp-legend-item">
+                  <span className="wfp-legend-dot app-plan" aria-hidden="true" />
+                  <span className="wfp-legend-label">App Plan Meal</span>
+                </div>
+                <div className="wfp-legend-item">
+                  <span className="wfp-legend-dot user-eaten" aria-hidden="true" />
+                  <span className="wfp-legend-label">User-Eaten Meal</span>
+                </div>
+              </div>
             </div>
 
             <div className="wfp-rhythm-grid">
               {DAY_NAMES.map((dName, dayIdx) => {
-                const dayCompleted = (plan?.days?.[dayIdx]?.meals || []).every(
-                  m => completedMeals[`${dayIdx}-${m.slot}`]
-                );
+                const daySlotStatuses = rhythmMatrix[dayIdx] || [];
+                const dayEatenCount = daySlotStatuses.filter(
+                  s => s.status === 'app_plan' || s.status === 'user_eaten'
+                ).length;
+
                 return (
                   <div key={dName} className="wfp-rhythm-col">
                     <span className="wfp-rhythm-day">{dName}</span>
                     <div className="wfp-rhythm-slots">
-                      {['breakfast', 'lunch', 'dinner'].map(slot => {
-                        const isDone = Boolean(completedMeals[`${dayIdx}-${slot}`]);
+                      {SLOTS.map((slot, sIdx) => {
+                        const slotInfo = daySlotStatuses[sIdx] || {
+                          status: 'unlogged',
+                          label: 'Not Logged',
+                          dishName: 'Planned Meal'
+                        };
+                        const isAppPlan = slotInfo.status === 'app_plan';
+                        const isUserEaten = slotInfo.status === 'user_eaten';
+                        const isDone = isAppPlan || isUserEaten;
+                        const slotLabel = slot.charAt(0).toUpperCase() + slot.slice(1);
+
                         return (
                           <div
                             key={slot}
-                            className={`wfp-slot-pill ${isDone ? 'done' : ''}`}
-                            title={`${dName} ${slot}: ${isDone ? 'Completed' : 'Planned'}`}
+                            className={`wfp-slot-pill ${
+                              isAppPlan ? 'app-plan done' : isUserEaten ? 'user-eaten done' : 'unlogged'
+                            }`}
+                            title={`${dName} ${slotLabel}: ${slotInfo.dishName} (${slotInfo.label})`}
+                            aria-label={`${dName} ${slotLabel}: ${slotInfo.label}`}
                           >
-                            {isDone ? '✓' : '—'}
+                            {isDone ? '✓' : ''}
                           </div>
                         );
                       })}
                     </div>
                     <span className="wfp-rhythm-count">
-                      {dayCompleted ? '3/3' : '3/3'}
+                      {dayEatenCount}/3
                     </span>
                   </div>
                 );

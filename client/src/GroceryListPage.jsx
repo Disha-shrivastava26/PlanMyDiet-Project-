@@ -1,5 +1,7 @@
-import React from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { aggregateGroceryIngredients } from './groceryUtils';
+import { generateGroceryPDF } from './services/groceryExportService';
+import { shareGroceryList } from './services/groceryShareService';
 import './GroceryListPage.css';
 
 export default function GroceryListPage({
@@ -10,10 +12,30 @@ export default function GroceryListPage({
   onToggleChecked,
   onRemoveMeal,
   onClearGrocery,
-  onBack
+  onBack,
+  weekNumber = 1
 }) {
   const { items, byCategory, totalItemsCount, sourceMealsList } =
     aggregateGroceryIngredients(addedMeals, servings);
+
+  const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
+  const [actionNotice, setActionNotice] = useState(null);
+  const noticeTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    };
+  }, []);
+
+  const showNotice = (text, type = 'success') => {
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    setActionNotice({ text, type });
+    noticeTimerRef.current = setTimeout(() => {
+      setActionNotice(null);
+    }, 4500);
+  };
 
   const checkedCount = items.filter((it) => checkedItems[it.key]).length;
   const progressPct =
@@ -28,6 +50,64 @@ export default function GroceryListPage({
   const handleIncrement = () => {
     if (servings < 12 && onServingsChange) {
       onServingsChange(servings + 1);
+    }
+  };
+
+  const handleDownloadPDF = async () => {
+    if (isGeneratingPDF) return;
+    if (totalItemsCount === 0) {
+      showNotice('Your grocery list is empty. Add meals first before downloading a PDF.', 'info');
+      return;
+    }
+
+    setIsGeneratingPDF(true);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      const res = generateGroceryPDF({
+        items,
+        byCategory,
+        servings,
+        checkedItems,
+        weekNumber
+      });
+      if (res.ok) {
+        showNotice('Grocery list PDF downloaded.', 'success');
+      } else {
+        showNotice(res.message || 'Unable to generate PDF.', 'info');
+      }
+    } catch (err) {
+      showNotice('Could not generate PDF in this browser.', 'error');
+    } finally {
+      setIsGeneratingPDF(false);
+    }
+  };
+
+  const handleShare = async () => {
+    if (isSharing) return;
+    if (totalItemsCount === 0) {
+      showNotice('Your grocery list is empty. Add meals first before sharing.', 'info');
+      return;
+    }
+
+    setIsSharing(true);
+    try {
+      const res = await shareGroceryList({
+        items,
+        byCategory,
+        servings,
+        weekNumber
+      });
+      if (res.ok) {
+        showNotice(res.message, 'success');
+      } else if (res.reason === 'cancelled') {
+        // User cancelled sharing cleanly — do not show an error
+      } else if (res.message) {
+        showNotice(res.message, 'info');
+      }
+    } catch (err) {
+      showNotice('Unable to share grocery list right now.', 'error');
+    } finally {
+      setIsSharing(false);
     }
   };
 
@@ -53,9 +133,55 @@ export default function GroceryListPage({
 
         {/* Page Header */}
         <div className="gl-header-section">
-          <span className="gl-eyebrow">SHOPPING ASSISTANT · PANTRY READY</span>
-          <h1 className="gl-title">Grocery List</h1>
-          <p className="gl-subtitle">Adjust quantities for your meals.</p>
+          <div className="gl-header-top">
+            <div className="gl-header-text">
+              <span className="gl-eyebrow">SHOPPING ASSISTANT · PANTRY READY</span>
+              <h1 className="gl-title">Grocery List</h1>
+              <p className="gl-subtitle">Adjust quantities for your meals.</p>
+            </div>
+
+            <div className="gl-header-actions">
+              <button
+                type="button"
+                className="gl-action-btn gl-action-btn-pdf"
+                onClick={handleDownloadPDF}
+                disabled={isGeneratingPDF}
+                aria-label="Download grocery list as PDF"
+                title={totalItemsCount === 0 ? 'Add meals first to download PDF' : 'Download grocery list as PDF'}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+                <span>{isGeneratingPDF ? 'Generating PDF…' : 'Download PDF'}</span>
+              </button>
+
+              <button
+                type="button"
+                className="gl-action-btn gl-action-btn-share"
+                onClick={handleShare}
+                disabled={isSharing}
+                aria-label="Share grocery list"
+                title={totalItemsCount === 0 ? 'Add meals first to share list' : 'Share grocery list'}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="18" cy="5" r="3" />
+                  <circle cx="6" cy="12" r="3" />
+                  <circle cx="18" cy="19" r="3" />
+                  <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                  <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+                </svg>
+                <span>{isSharing ? 'Sharing…' : 'Share'}</span>
+              </button>
+            </div>
+          </div>
+
+          {actionNotice && (
+            <div className={`gl-action-notice ${actionNotice.type}`} role="status" aria-live="polite">
+              <span>{actionNotice.text}</span>
+            </div>
+          )}
         </div>
 
         {/* EMPTY STATE */}

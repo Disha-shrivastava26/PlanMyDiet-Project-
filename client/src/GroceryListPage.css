@@ -83,6 +83,108 @@
   margin-bottom: 28px;
 }
 
+.gl-header-top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.gl-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.gl-action-btn {
+  border-radius: 9999px;
+  padding: 9px 18px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+}
+
+.gl-action-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.gl-action-btn-pdf {
+  background-color: var(--gl-green);
+  color: #FFFFFF;
+  border: 1px solid var(--gl-green);
+  box-shadow: 0 3px 12px rgba(19, 54, 38, 0.14);
+}
+
+.gl-action-btn-pdf:hover:not(:disabled) {
+  background-color: var(--gl-green-dark);
+  transform: translateY(-1px);
+  box-shadow: 0 5px 16px rgba(19, 54, 38, 0.2);
+}
+
+.gl-action-btn-share {
+  background-color: var(--gl-card);
+  color: var(--gl-green);
+  border: 1px solid var(--gl-border);
+  box-shadow: 0 2px 8px rgba(19, 54, 38, 0.04);
+}
+
+.gl-action-btn-share:hover:not(:disabled) {
+  background-color: var(--gl-sand);
+  transform: translateY(-1px);
+}
+
+.gl-action-notice {
+  margin-top: 14px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  animation: glFadeIn 0.2s ease;
+}
+
+.gl-action-notice.success {
+  background-color: var(--gl-mint);
+  color: var(--gl-mint-dark);
+  border: 1px solid var(--gl-sage);
+}
+
+.gl-action-notice.info {
+  background-color: var(--gl-sand);
+  color: var(--gl-green);
+  border: 1px solid var(--gl-border);
+}
+
+.gl-action-notice.error {
+  background-color: #FCEEE7;
+  color: var(--gl-rust);
+  border: 1px solid #F4CFC0;
+}
+
+@keyframes glFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .gl-eyebrow {
   font-size: 11px;
   font-weight: 800;
@@ -569,6 +671,20 @@
 @media (max-width: 600px) {
   .gl-container {
     padding: 0 16px;
+  }
+
+  .gl-header-top {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .gl-header-actions {
+    width: 100%;
+  }
+
+  .gl-action-btn {
+    flex: 1;
+    padding: 10px 14px;
   }
 
   .gl-serving-card {

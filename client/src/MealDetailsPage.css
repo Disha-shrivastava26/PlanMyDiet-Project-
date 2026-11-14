@@ -108,6 +108,25 @@
   height: 100%;
   object-fit: cover;
   display: block;
+  transition: opacity 0.25s ease;
+}
+
+.mdp-hero-image.img-loading {
+  opacity: 0;
+}
+
+.mdp-hero-skeleton {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #EFE8DC 25%, #F8F4EC 50%, #EFE8DC 75%);
+  background-size: 200% 100%;
+  animation: mdpImgShimmer 1.4s ease-in-out infinite;
+  z-index: 1;
+}
+
+@keyframes mdpImgShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
 }
 
 /* 3-COLUMN META STRIP (Prep, Cook, Servings) */

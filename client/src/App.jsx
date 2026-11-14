@@ -87,6 +87,35 @@ const STEPS = [
   }
 ];
 
+function computeProfileHash(profile = {}) {
+  const normalized = {
+    ageBracket: String(profile.ageBracket || '25-34'),
+    sex: String(profile.sex || 'female'),
+    heightCm: Number(profile.heightCm || 175),
+    weightKg: Number(profile.weightKg || 68),
+    goal: String(profile.goal || 'lose'),
+    sleep: String(profile.sleep || '7-8'),
+    water: String(profile.water || '2.0-3.0'),
+    activity: String(profile.activity || 'moderate'),
+    diet: String(profile.diet || 'veg'),
+    exclusions: [...(Array.isArray(profile.exclusions) ? profile.exclusions : [])]
+      .map(x => String(x).toLowerCase().trim())
+      .filter(Boolean)
+      .sort()
+  };
+  return JSON.stringify(normalized);
+}
+
+function hasValidPlanProfile(profile = {}) {
+  return (
+    Number(profile.weightKg) > 30 &&
+    Number(profile.heightCm) > 100 &&
+    Boolean(profile.activity) &&
+    Boolean(profile.ageBracket) &&
+    Boolean(profile.diet)
+  );
+}
+
 function getOrCreateSessionId() {
   try {
     let id = localStorage.getItem('planmydiet_session_id');
@@ -130,6 +159,17 @@ export default function App() {
   const [d, setD] = useState(0);
   const [viewingMeal, setViewingMeal] = useState(null);
 
+  // Plan Invalidation & Regeneration State
+  const [isPlanInvalidated, setIsPlanInvalidated] = useState(() => {
+    try {
+      return sessionStorage.getItem('planmydiet_plan_invalidated') === '1';
+    } catch (e) {
+      return false;
+    }
+  });
+  const [isRegeneratingPlan, setIsRegeneratingPlan] = useState(false);
+  const [regenerationError, setRegenerationError] = useState('');
+
   // Grocery State
   const [showGrocery, setShowGrocery] = useState(false);
   const [groceryMeals, setGroceryMeals] = useState(() => {
@@ -163,16 +203,48 @@ export default function App() {
   // Flow State
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [showHome, setShowHome] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
   const [showWeeklyGoal, setShowWeeklyGoal] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
   const [weekNumber, setWeekNumber] = useState(1);
 
-  // Ref to track latest plan for hashchange parsing
+  // Refs to track latest values across event listeners & async calls
   const planRef = useRef(plan);
   planRef.current = plan;
+  const aRef = useRef(a);
+  aRef.current = a;
   const dRef = useRef(d);
   dRef.current = d;
+  const regenerationInFlightRef = useRef(false);
+
+  // Clear all plan-dependent tracking & grocery caches cleanly
+  const resetTrackingAndGroceryState = useCallback(() => {
+    setFoodLogs([]);
+    setGroceryMeals([]);
+    setGroceryServings(1);
+    setGroceryChecked({});
+    setViewingMeal(null);
+    try {
+      localStorage.removeItem('planmydiet_grocery_meals');
+      localStorage.removeItem('planmydiet_grocery_servings');
+      localStorage.removeItem('planmydiet_grocery_checked');
+      localStorage.removeItem('planmydiet_completed_meals');
+      Object.keys(localStorage).forEach((k) => {
+        if (k.startsWith('planmydiet_completed_meals_')) {
+          localStorage.removeItem(k);
+        }
+      });
+    } catch (e) {}
+  }, []);
+
+  const markPlanInvalidated = useCallback((flag) => {
+    setIsPlanInvalidated(flag);
+    try {
+      if (flag) sessionStorage.setItem('planmydiet_plan_invalidated', '1');
+      else sessionStorage.removeItem('planmydiet_plan_invalidated');
+    } catch (e) {}
+  }, []);
 
   const s = STEPS[i];
   const set = (k, v) => {
@@ -180,7 +252,31 @@ export default function App() {
       const next = { ...prev, [k]: v };
       try {
         localStorage.setItem('planmydiet_answers', JSON.stringify(next));
+        localStorage.setItem('planmydiet_answers_dirty', '1');
       } catch (e) {}
+
+      // Detect if questionnaire modification invalidates the active meal plan
+      const currentPlan = planRef.current;
+      if (currentPlan) {
+        const oldHash = currentPlan.profileHash || computeProfileHash(currentPlan.profile);
+        const newHash = computeProfileHash(next);
+        if (oldHash !== newHash) {
+          setPlan(null);
+          planRef.current = null;
+          markPlanInvalidated(true);
+          setRegenerationError('');
+          resetTrackingAndGroceryState();
+          // Notify server to deactivate stale plan immediately
+          fetch('/api/plan/invalidate', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Session-Id': getOrCreateSessionId()
+            }
+          }).catch(() => {});
+        }
+      }
+
       return next;
     });
   };
@@ -199,12 +295,27 @@ export default function App() {
     return j;
   }, []);
 
+  // Navigate explicitly to Landing / Home page
+  const navigateHome = useCallback(() => {
+    setShowHome(true);
+    setShowGrocery(false);
+    setShowFeedback(false);
+    setShowWeeklyGoal(false);
+    setShowLoading(false);
+    setViewingMeal(null);
+    setI(-1);
+    window.location.hash = '#/home';
+  }, []);
+
   // Parse Hash Route
   const parseHashRoute = useCallback((hashStr, currentPlan) => {
     const hash = (hashStr || '').replace(/^#\/?/, '').trim();
     const parts = hash.split('/').filter(Boolean);
     const primary = parts[0] || '';
 
+    if (primary === 'home' || primary === 'landing') {
+      return { view: 'home' };
+    }
     if (primary === 'grocery') {
       return { view: 'grocery' };
     }
@@ -237,29 +348,105 @@ export default function App() {
     return { view: 'landing' };
   }, []);
 
+  // Regenerate 7-day plan in-place on Dashboard without browser reload
+  const regeneratePlanOnDashboard = useCallback(async (profileOverride = null) => {
+    if (regenerationInFlightRef.current) return;
+    const targetProfile = profileOverride || aRef.current;
+    if (!hasValidPlanProfile(targetProfile)) return;
+
+    regenerationInFlightRef.current = true;
+    setIsRegeneratingPlan(true);
+    setRegenerationError('');
+    setBusy(true);
+    setPlan(null);
+    planRef.current = null;
+    resetTrackingAndGroceryState();
+
+    try {
+      const generatedPlan = await call('/api/plan', {
+        method: 'POST',
+        body: JSON.stringify(targetProfile)
+      });
+      setPlan(generatedPlan);
+      planRef.current = generatedPlan;
+      setWeekNumber(generatedPlan.weekNumber || 1);
+      markPlanInvalidated(false);
+      try { localStorage.removeItem('planmydiet_answers_dirty'); } catch (e) {}
+    } catch (e) {
+      setRegenerationError(e.message || 'Could not regenerate meal plan');
+    } finally {
+      regenerationInFlightRef.current = false;
+      setIsRegeneratingPlan(false);
+      setBusy(false);
+    }
+  }, [call, resetTrackingAndGroceryState, markPlanInvalidated]);
+
   // Apply parsed route to React state
   const applyRoute = useCallback((route, activePlan) => {
-    if (route.view === 'grocery') {
+    const invalidFlag = (() => {
+      try {
+        return sessionStorage.getItem('planmydiet_plan_invalidated') === '1';
+      } catch (e) {
+        return false;
+      }
+    })();
+
+    const activeHash = activePlan
+      ? activePlan.profileHash || computeProfileHash(activePlan.profile)
+      : null;
+    const curHash = computeProfileHash(aRef.current);
+    const planIsStale = Boolean(
+      (activePlan && activeHash !== curHash) || (!activePlan && invalidFlag)
+    );
+
+    if (route.view === 'home') {
+      setShowHome(true);
+      setShowGrocery(false);
+      setShowFeedback(false);
+      setShowWeeklyGoal(false);
+      setShowLoading(false);
+      setViewingMeal(null);
+      setI(-1);
+    } else if (route.view === 'grocery') {
+      setShowHome(false);
       setShowGrocery(true);
       setShowFeedback(false);
       setShowWeeklyGoal(false);
       setViewingMeal(null);
     } else if (route.view === 'feedback') {
+      setShowHome(false);
       setShowFeedback(true);
       setShowGrocery(false);
       setShowWeeklyGoal(false);
       setViewingMeal(null);
     } else if (route.view === 'goal') {
+      setShowHome(false);
+      if (planIsStale && hasValidPlanProfile(aRef.current)) {
+        setShowWeeklyGoal(false);
+        setViewingMeal(null);
+        setI(-1);
+        window.location.hash = '#/dashboard/0';
+        regeneratePlanOnDashboard(aRef.current);
+        return;
+      }
       setShowWeeklyGoal(true);
       setShowGrocery(false);
       setShowFeedback(false);
       setViewingMeal(null);
     } else if (route.view === 'recipe') {
+      setShowHome(false);
       setShowGrocery(false);
       setShowFeedback(false);
       setShowWeeklyGoal(false);
       const targetDay = Math.max(0, Math.min(6, route.dayIdx));
       setD(targetDay);
+      if (planIsStale && hasValidPlanProfile(aRef.current)) {
+        setViewingMeal(null);
+        setI(-1);
+        window.location.hash = `#/dashboard/${targetDay}`;
+        regeneratePlanOnDashboard(aRef.current);
+        return;
+      }
       if (activePlan && activePlan.days && activePlan.days[targetDay]) {
         const found = activePlan.days[targetDay].meals?.find(m => m.slot === route.slot);
         if (found) {
@@ -267,6 +454,7 @@ export default function App() {
         }
       }
     } else if (route.view === 'dashboard') {
+      setShowHome(false);
       setShowGrocery(false);
       setShowFeedback(false);
       setShowWeeklyGoal(false);
@@ -274,20 +462,25 @@ export default function App() {
       const targetDay = Math.max(0, Math.min(6, route.dayIdx));
       setD(targetDay);
       setI(-1);
+      if (planIsStale && hasValidPlanProfile(aRef.current)) {
+        regeneratePlanOnDashboard(aRef.current);
+      }
     } else if (route.view === 'questionnaire') {
+      setShowHome(false);
       setShowGrocery(false);
       setShowFeedback(false);
       setShowWeeklyGoal(false);
       setViewingMeal(null);
       setI(Math.max(0, Math.min(STEPS.length - 1, route.stepIdx)));
     } else if (route.view === 'landing') {
+      setShowHome(false);
       setShowGrocery(false);
       setShowFeedback(false);
       setShowWeeklyGoal(false);
       setViewingMeal(null);
       setI(-1);
     }
-  }, []);
+  }, [regeneratePlanOnDashboard]);
 
   // RESTORE SESSION ON APP MOUNT
   useEffect(() => {
@@ -298,37 +491,64 @@ export default function App() {
         const data = await call('/api/session');
         if (!isMounted) return;
 
-        // Restore Profile / Questionnaire
-        if (data.session && data.session.profile) {
-          setA(prev => ({ ...prev, ...data.session.profile }));
+        // Preserve unsaved local edits if page refreshed mid-questionnaire
+        let resolvedProfile = aRef.current;
+        const isDirty = (() => {
+          try {
+            return localStorage.getItem('planmydiet_answers_dirty') === '1';
+          } catch (e) {
+            return false;
+          }
+        })();
+
+        if (data.session && data.session.profile && !isDirty) {
+          resolvedProfile = { ...aRef.current, ...data.session.profile };
+          setA(resolvedProfile);
+          aRef.current = resolvedProfile;
+          try { localStorage.setItem('planmydiet_answers', JSON.stringify(resolvedProfile)); } catch (e) {}
         }
 
-        // Restore Plan
-        const restoredPlan = data.plan || null;
-        if (restoredPlan) {
+        // Validate restored plan against resolved profile
+        let restoredPlan = data.plan || null;
+        const planHash = restoredPlan
+          ? (restoredPlan.profileHash || computeProfileHash(restoredPlan.profile))
+          : null;
+        const resolvedHash = computeProfileHash(resolvedProfile);
+        const isStale = Boolean(
+          data.isPlanStale || (restoredPlan && planHash && planHash !== resolvedHash)
+        );
+
+        if (isStale) {
+          restoredPlan = null;
+          setPlan(null);
+          planRef.current = null;
+          markPlanInvalidated(true);
+          resetTrackingAndGroceryState();
+          call('/api/plan/invalidate', { method: 'POST' }).catch(() => {});
+        } else if (restoredPlan) {
           setPlan(restoredPlan);
           planRef.current = restoredPlan;
-        }
-
-        // Restore Food Logs
-        if (Array.isArray(data.foodLogs)) {
-          setFoodLogs(data.foodLogs);
-        }
-
-        // Restore Grocery
-        if (data.groceryState) {
-          if (Array.isArray(data.groceryState.meals)) {
-            setGroceryMeals(data.groceryState.meals);
-            try { localStorage.setItem('planmydiet_grocery_meals', JSON.stringify(data.groceryState.meals)); } catch (e) {}
+          markPlanInvalidated(false);
+          if (data.weekNumber) {
+            setWeekNumber(data.weekNumber);
           }
-          if (data.groceryState.servings) {
-            const s = Math.max(1, Number(data.groceryState.servings) || 1);
-            setGroceryServings(s);
-            try { localStorage.setItem('planmydiet_grocery_servings', String(s)); } catch (e) {}
+          if (Array.isArray(data.foodLogs)) {
+            setFoodLogs(data.foodLogs);
           }
-          if (data.groceryState.checked) {
-            setGroceryChecked(data.groceryState.checked);
-            try { localStorage.setItem('planmydiet_grocery_checked', JSON.stringify(data.groceryState.checked)); } catch (e) {}
+          if (data.groceryState) {
+            if (Array.isArray(data.groceryState.meals)) {
+              setGroceryMeals(data.groceryState.meals);
+              try { localStorage.setItem('planmydiet_grocery_meals', JSON.stringify(data.groceryState.meals)); } catch (e) {}
+            }
+            if (data.groceryState.servings) {
+              const s = Math.max(1, Number(data.groceryState.servings) || 1);
+              setGroceryServings(s);
+              try { localStorage.setItem('planmydiet_grocery_servings', String(s)); } catch (e) {}
+            }
+            if (data.groceryState.checked) {
+              setGroceryChecked(data.groceryState.checked);
+              try { localStorage.setItem('planmydiet_grocery_checked', JSON.stringify(data.groceryState.checked)); } catch (e) {}
+            }
           }
         }
 
@@ -337,8 +557,8 @@ export default function App() {
         let route;
         if (currentHash && currentHash !== '#' && currentHash !== '#/') {
           route = parseHashRoute(currentHash, restoredPlan);
-        } else if (restoredPlan) {
-          // Existing user with active plan goes straight to dashboard!
+        } else if (restoredPlan || isStale) {
+          // Existing user with active or invalidated plan goes to dashboard
           route = { view: 'dashboard', dayIdx: 0 };
           window.location.hash = '#/dashboard/0';
         } else if (data.session && data.session.active_route) {
@@ -350,7 +570,6 @@ export default function App() {
         applyRoute(route, restoredPlan);
       } catch (err) {
         console.warn('Session restore note:', err);
-        // Fallback to local hash
         const route = parseHashRoute(window.location.hash, null);
         applyRoute(route, null);
       } finally {
@@ -363,7 +582,45 @@ export default function App() {
     return () => {
       isMounted = false;
     };
-  }, [call, parseHashRoute, applyRoute]);
+  }, [call, parseHashRoute, applyRoute, markPlanInvalidated, resetTrackingAndGroceryState]);
+
+  // DASHBOARD STALENESS GUARD: Detect any mismatch & regenerate without reload
+  const isOnDashboardView =
+    !sessionRestoring &&
+    !showHome &&
+    !showGrocery &&
+    !showLoading &&
+    !showWeeklyGoal &&
+    !showFeedback &&
+    i < 0;
+
+  useEffect(() => {
+    if (!isOnDashboardView) return;
+
+    if (plan) {
+      const planHash = plan.profileHash || computeProfileHash(plan.profile);
+      const currentHash = computeProfileHash(a);
+      if (planHash !== currentHash && !regenerationInFlightRef.current) {
+        regeneratePlanOnDashboard(a);
+      }
+    } else if (
+      isPlanInvalidated &&
+      !isRegeneratingPlan &&
+      !regenerationError &&
+      !regenerationInFlightRef.current &&
+      hasValidPlanProfile(a)
+    ) {
+      regeneratePlanOnDashboard(a);
+    }
+  }, [
+    isOnDashboardView,
+    plan,
+    a,
+    isPlanInvalidated,
+    isRegeneratingPlan,
+    regenerationError,
+    regeneratePlanOnDashboard
+  ]);
 
   // LISTEN TO HASH CHANGES (Back/Forward buttons)
   useEffect(() => {
@@ -392,8 +649,12 @@ export default function App() {
           profile: a,
           active_route: window.location.hash
         })
-      }).catch(() => {});
-    }, 600);
+      })
+        .then(() => {
+          try { localStorage.removeItem('planmydiet_answers_dirty'); } catch (e) {}
+        })
+        .catch(() => {});
+    }, 500);
 
     return () => clearTimeout(timer);
   }, [a, sessionRestoring, call]);
@@ -403,6 +664,11 @@ export default function App() {
     setBusy(true);
     setShowLoading(true);
     setErr('');
+    setRegenerationError('');
+    setPlan(null);
+    planRef.current = null;
+    setD(0);
+    resetTrackingAndGroceryState();
     window.location.hash = '#/loading';
     try {
       const generatedPlan = await call('/api/plan', {
@@ -411,6 +677,9 @@ export default function App() {
       });
       setPlan(generatedPlan);
       planRef.current = generatedPlan;
+      setWeekNumber(generatedPlan.weekNumber || 1);
+      markPlanInvalidated(false);
+      try { localStorage.removeItem('planmydiet_answers_dirty'); } catch (e) {}
     } catch (e) {
       setErr(e.message);
       setShowLoading(false);
@@ -424,6 +693,10 @@ export default function App() {
     setShowLoading(true);
     setShowFeedback(false);
     setErr('');
+    setRegenerationError('');
+    setPlan(null);
+    planRef.current = null;
+    resetTrackingAndGroceryState();
     try {
       // 1. Persist feedback to backend
       await call('/api/feedback', {
@@ -434,14 +707,12 @@ export default function App() {
       // 2. Generate new week plan
       const generatedPlan = await call('/api/plan', {
         method: 'POST',
-        body: JSON.stringify(a)
+        body: JSON.stringify({ ...a, isNextWeek: true })
       });
       setPlan(generatedPlan);
       planRef.current = generatedPlan;
-      setWeekNumber(prev => prev + 1);
-      try {
-        localStorage.removeItem('planmydiet_completed_meals');
-      } catch (e) {}
+      setWeekNumber(generatedPlan.weekNumber || (weekNumber + 1));
+      markPlanInvalidated(false);
       setD(0);
       setShowWeeklyGoal(false);
       window.location.hash = '#/dashboard/0';
@@ -455,27 +726,32 @@ export default function App() {
   // FOOD LOGGING HANDLERS
   const handleSaveFoodLog = async (logPayload) => {
     try {
+      const activePlanId = planRef.current?.planId || null;
+      const payloadWithPlan = { ...logPayload, planId: activePlanId };
       let savedLog;
       if (logPayload.id) {
         savedLog = await call(`/api/logs/${logPayload.id}`, {
           method: 'PUT',
-          body: JSON.stringify(logPayload)
+          body: JSON.stringify(payloadWithPlan)
         });
         setFoodLogs(prev => prev.map(l => (l.id === logPayload.id ? savedLog : l)));
       } else {
         savedLog = await call('/api/logs', {
           method: 'POST',
-          body: JSON.stringify(logPayload)
+          body: JSON.stringify(payloadWithPlan)
         });
         setFoodLogs(prev => [savedLog, ...prev]);
       }
 
-      // Sync completed meal indicator for compatibility
+      // Sync plan-scoped completed meal indicator
       try {
         const key = `${savedLog.dayIdx}-${savedLog.slot}`;
-        const saved = JSON.parse(localStorage.getItem('planmydiet_completed_meals') || '{}');
+        const storageKey = activePlanId
+          ? `planmydiet_completed_meals_${activePlanId}`
+          : 'planmydiet_completed_meals';
+        const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
         saved[key] = true;
-        localStorage.setItem('planmydiet_completed_meals', JSON.stringify(saved));
+        localStorage.setItem(storageKey, JSON.stringify(saved));
       } catch (e) {}
 
       return savedLog;
@@ -488,15 +764,19 @@ export default function App() {
   const handleDeleteFoodLog = async (logId) => {
     try {
       const toDelete = foodLogs.find(l => l.id === logId);
+      const activePlanId = planRef.current?.planId || null;
       await call(`/api/logs/${logId}`, { method: 'DELETE' });
       setFoodLogs(prev => prev.filter(l => l.id !== logId));
 
       if (toDelete) {
         try {
           const key = `${toDelete.dayIdx}-${toDelete.slot}`;
-          const saved = JSON.parse(localStorage.getItem('planmydiet_completed_meals') || '{}');
+          const storageKey = activePlanId
+            ? `planmydiet_completed_meals_${activePlanId}`
+            : 'planmydiet_completed_meals';
+          const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
           delete saved[key];
-          localStorage.setItem('planmydiet_completed_meals', JSON.stringify(saved));
+          localStorage.setItem(storageKey, JSON.stringify(saved));
         } catch (e) {}
       }
     } catch (err) {
@@ -593,6 +873,19 @@ export default function App() {
     );
   }
 
+  // 0b. Explicit Home / Landing Page View (e.g. tapping PlanMyDiet brand link)
+  if (showHome) {
+    return (
+      <LandingPage
+        onStart={() => {
+          setShowHome(false);
+          setI(0);
+          window.location.hash = '#/questionnaire/0';
+        }}
+      />
+    );
+  }
+
   // 1. Grocery List View
   if (showGrocery) {
     return (
@@ -604,6 +897,7 @@ export default function App() {
         onToggleChecked={handleToggleGroceryChecked}
         onRemoveMeal={handleRemoveMealFromGrocery}
         onClearGrocery={handleClearGrocery}
+        weekNumber={weekNumber}
         onBack={() => {
           setShowGrocery(false);
           window.location.hash = `#/dashboard/${d}`;
@@ -618,13 +912,16 @@ export default function App() {
       <PlanReadyLoadingPage
         busy={busy}
         exclusions={a.exclusions}
+        onHome={navigateHome}
         onProceed={() => {
           setShowLoading(false);
+          setI(-1);
           setShowWeeklyGoal(true);
           window.location.hash = '#/goal';
         }}
         onBack={() => {
           setShowLoading(false);
+          setI(STEPS.length - 1);
           window.location.hash = '#/questionnaire/' + (STEPS.length - 1);
         }}
       />
@@ -636,8 +933,10 @@ export default function App() {
     return (
       <WeeklyGoalPage
         plan={plan}
+        onHome={navigateHome}
         onStartPlan={() => {
           setShowWeeklyGoal(false);
+          setI(-1);
           window.location.hash = '#/dashboard/0';
         }}
         onGrocery={() => {
@@ -656,8 +955,12 @@ export default function App() {
   if (showFeedback && plan) {
     const completedDict = (() => {
       try {
-        const saved = localStorage.getItem('planmydiet_completed_meals');
-        return saved ? JSON.parse(saved) : {};
+        const key = plan.planId ? `planmydiet_completed_meals_${plan.planId}` : 'planmydiet_completed_meals';
+        const saved = JSON.parse(localStorage.getItem(key) || '{}');
+        foodLogs.forEach((l) => {
+          saved[`${l.dayIdx}-${l.slot}`] = true;
+        });
+        return saved;
       } catch (e) {
         return {};
       }
@@ -665,6 +968,7 @@ export default function App() {
     return (
       <WeeklyFeedbackPage
         plan={plan}
+        foodLogs={foodLogs}
         completedMeals={completedDict}
         onBack={() => {
           setShowFeedback(false);
@@ -680,8 +984,85 @@ export default function App() {
     );
   }
 
-  // 5. Interactive 7-Day Plan Dashboard
-  if (plan) {
+  // 5. Questionnaire Pages Flow (when actively stepping through onboarding)
+  if (i >= 0) {
+    const ok =
+      s.k === 'bmi'
+        ? true
+        : s.m
+        ? true
+        : s.k === 'heightCm' || s.k === 'weightKg'
+        ? true
+        : !!a[s.k];
+    const last = i === STEPS.length - 1;
+
+    const navigateQuestionnaire = (stepIdx) => {
+      if (stepIdx < 0) {
+        navigateHome();
+      } else if (stepIdx < STEPS.length) {
+        setI(stepIdx);
+        window.location.hash = `#/questionnaire/${stepIdx}`;
+      }
+    };
+
+    return (
+      <div className="q-page-wrapper">
+        {/* Top Tracking Navigation Bar */}
+        <QuestionnaireNav
+          currentStep={i}
+          totalSteps={STEPS.length}
+          onBack={() => navigateQuestionnaire(i - 1)}
+          onHome={navigateHome}
+        />
+
+        {/* Page Body: Special BMI Step vs Other Questions */}
+        {s.k === 'bmi' ? (
+          <BmiAnalysisPage
+            a={a}
+            set={set}
+            onNext={() => navigateQuestionnaire(i + 1)}
+            onBack={() => navigateQuestionnaire(i - 1)}
+          />
+        ) : (
+          <QuestionnaireStep
+            step={s}
+            stepIndex={i}
+            totalSteps={STEPS.length}
+            answers={a}
+            onChange={set}
+            error={err}
+          />
+        )}
+
+        {/* Sticky Bottom Continue Bar */}
+        <footer className="q-bottom-bar">
+          <div className="q-bottom-inner">
+            <div className="q-reassurance-text">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              </svg>
+              <span>Based on what you shared. Mindful nutrition pacing.</span>
+            </div>
+
+            <button
+              className="q-continue-btn"
+              disabled={!ok || busy}
+              onClick={() => (last ? generate() : navigateQuestionnaire(i + 1))}
+            >
+              <span>{last ? (busy ? 'Building your plan…' : 'Generate plan') : 'Continue'}</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="5" y1="12" x2="19" y2="12" />
+                <polyline points="12 5 19 12 12 19" />
+              </svg>
+            </button>
+          </div>
+        </footer>
+      </div>
+    );
+  }
+
+  // 6. Interactive 7-Day Plan Dashboard (including skeleton state while regenerating)
+  if (plan || isRegeneratingPlan || (isPlanInvalidated && hasValidPlanProfile(a)) || regenerationError) {
     return (
       <PlanDashboard
         plan={plan}
@@ -694,8 +1075,10 @@ export default function App() {
           window.location.hash = '#/grocery';
         }}
         onBack={() => {
-          setShowWeeklyGoal(true);
-          window.location.hash = '#/goal';
+          if (plan) {
+            setShowWeeklyGoal(true);
+            window.location.hash = '#/goal';
+          }
         }}
         busy={busy}
         groceryMeals={groceryMeals}
@@ -721,95 +1104,27 @@ export default function App() {
           setViewingMeal(targetMeal);
           window.location.hash = `#/recipe/${targetD}/${targetSlot}`;
         }}
-      />
-    );
-  }
-
-  // 6. Landing Page
-  if (i < 0) {
-    return (
-      <LandingPage
-        onStart={() => {
-          setI(0);
-          window.location.hash = '#/questionnaire/0';
+        isRegenerating={isRegeneratingPlan}
+        regenerationError={regenerationError}
+        profile={a}
+        onRetryRegenerate={() => regeneratePlanOnDashboard(a)}
+        onEditQuestionnaire={() => {
+          setRegenerationError('');
+          setI(8);
+          window.location.hash = '#/questionnaire/8';
         }}
       />
     );
   }
 
-  // 7. Questionnaire Pages Flow
-  const ok =
-    s.k === 'bmi'
-      ? true
-      : s.m
-      ? true
-      : s.k === 'heightCm' || s.k === 'weightKg'
-      ? true
-      : !!a[s.k];
-  const last = i === STEPS.length - 1;
-
-  const navigateQuestionnaire = (stepIdx) => {
-    if (stepIdx < 0) {
-      setI(-1);
-      window.location.hash = '#/';
-    } else if (stepIdx < STEPS.length) {
-      setI(stepIdx);
-      window.location.hash = `#/questionnaire/${stepIdx}`;
-    }
-  };
-
+  // 7. Default Landing Page (for users without an active plan)
   return (
-    <div className="q-page-wrapper">
-      {/* Top Tracking Navigation Bar */}
-      <QuestionnaireNav
-        currentStep={i}
-        totalSteps={STEPS.length}
-        onBack={() => navigateQuestionnaire(i - 1)}
-        onHome={() => navigateQuestionnaire(-1)}
-      />
-
-      {/* Page Body: Special BMI Step vs Other Questions */}
-      {s.k === 'bmi' ? (
-        <BmiAnalysisPage
-          a={a}
-          set={set}
-          onNext={() => navigateQuestionnaire(i + 1)}
-          onBack={() => navigateQuestionnaire(i - 1)}
-        />
-      ) : (
-        <QuestionnaireStep
-          step={s}
-          stepIndex={i}
-          totalSteps={STEPS.length}
-          answers={a}
-          onChange={set}
-          error={err}
-        />
-      )}
-
-      {/* Sticky Bottom Continue Bar */}
-      <footer className="q-bottom-bar">
-        <div className="q-bottom-inner">
-          <div className="q-reassurance-text">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-            </svg>
-            <span>Based on what you shared. Mindful nutrition pacing.</span>
-          </div>
-
-          <button
-            className="q-continue-btn"
-            disabled={!ok || busy}
-            onClick={() => (last ? generate() : navigateQuestionnaire(i + 1))}
-          >
-            <span>{last ? (busy ? 'Building your plan…' : 'Generate plan') : 'Continue'}</span>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="5" y1="12" x2="19" y2="12" />
-              <polyline points="12 5 19 12 12 19" />
-            </svg>
-          </button>
-        </div>
-      </footer>
-    </div>
+    <LandingPage
+      onStart={() => {
+        setShowHome(false);
+        setI(0);
+        window.location.hash = '#/questionnaire/0';
+      }}
+    />
   );
 }

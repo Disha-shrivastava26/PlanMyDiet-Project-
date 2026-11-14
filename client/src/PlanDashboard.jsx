@@ -1,6 +1,15 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import MealDetailsPage from './MealDetailsPage';
 import FoodLogModal from './FoodLogModal';
+import {
+  FALLBACK_MEAL_IMAGE,
+  getMealPrimaryDishName,
+  normalizeRecipeKey,
+  getCachedMealImage,
+  seedCachedMealImage,
+  fetchBatchMealImages,
+  markMealImageInvalid
+} from './services/mealImageService';
 import './PlanDashboard.css';
 
 const DAY_LABELS = [
@@ -57,11 +66,20 @@ export default function PlanDashboard({
   onDeleteFoodLog,
   viewingMeal = null,
   setViewingMeal,
-  onNavigateRecipe
+  onNavigateRecipe,
+  isRegenerating = false,
+  regenerationError = '',
+  onRetryRegenerate,
+  onEditQuestionnaire,
+  profile = null
 }) {
+  const activePlanId = plan?.planId || 'default';
+  const completedStorageKey = `planmydiet_completed_meals_${activePlanId}`;
+
   const [completedMeals, setCompletedMeals] = useState(() => {
+    if (!plan?.planId) return {};
     try {
-      const saved = localStorage.getItem('planmydiet_completed_meals');
+      const saved = localStorage.getItem(`planmydiet_completed_meals_${plan.planId}`);
       return saved ? JSON.parse(saved) : {};
     } catch (e) {
       return {};
@@ -70,32 +88,143 @@ export default function PlanDashboard({
 
   const [swapOverrides, setSwapOverrides] = useState({});
   const [logModalData, setLogModalData] = useState(null); // { meal, log }
+  const [mealImages, setMealImages] = useState({});
+  const [loadingImageKeys, setLoadingImageKeys] = useState({});
+  const [loadedImgUrls, setLoadedImgUrls] = useState({});
 
-  if (!plan || !plan.days || !plan.days.length) {
+  // Reset completion cache and per-plan UI states cleanly whenever plan version changes
+  useEffect(() => {
+    if (!plan?.planId) {
+      setCompletedMeals({});
+      setSwapOverrides({});
+      setLogModalData(null);
+      return;
+    }
+    try {
+      const saved = localStorage.getItem(`planmydiet_completed_meals_${plan.planId}`);
+      setCompletedMeals(saved ? JSON.parse(saved) : {});
+    } catch (e) {
+      setCompletedMeals({});
+    }
+    setSwapOverrides({});
+    setLogModalData(null);
+  }, [plan?.planId]);
+
+  // Resolve and cache food photography for active day's meals
+  useEffect(() => {
+    if (isRegenerating || !plan?.days?.length) return;
+    let cancelled = false;
+    const dayMeals = plan.days[d]?.meals || [];
+    const userDiet = plan.profile?.diet || 'veg';
+
+    const cachedBatch = {};
+    const toFetchNames = [];
+    const toFetchKeys = {};
+
+    dayMeals.forEach((m) => {
+      const log = foodLogs.find(l => Number(l.dayIdx) === Number(d) && l.slot === m.slot);
+      const primaryName = getMealPrimaryDishName(m, log?.isCustom ? log.mealTitle : '');
+      if (!primaryName) return;
+      const rKey = normalizeRecipeKey(primaryName);
+
+      // Seed already-cached URL attached directly on the meal object
+      if (!log?.isCustom && m.imageUrl && m.imageSource === 'unsplash') {
+        const seeded = {
+          recipeKey: rKey,
+          imageUrl: m.imageUrl,
+          imageSource: m.imageSource,
+          altText: primaryName
+        };
+        seedCachedMealImage(primaryName, seeded);
+        cachedBatch[rKey] = seeded;
+        return;
+      }
+
+      const cached = getCachedMealImage(primaryName);
+      if (cached) {
+        cachedBatch[rKey] = cached;
+      } else {
+        toFetchNames.push(primaryName);
+        toFetchKeys[rKey] = true;
+      }
+    });
+
+    if (Object.keys(cachedBatch).length > 0) {
+      setMealImages(prev => ({ ...prev, ...cachedBatch }));
+    }
+
+    if (toFetchNames.length === 0) return;
+
+    setLoadingImageKeys(prev => ({ ...prev, ...toFetchKeys }));
+
+    fetchBatchMealImages(toFetchNames, userDiet).then((fetched) => {
+      if (cancelled) return;
+      setMealImages(prev => ({ ...prev, ...fetched }));
+      setLoadingImageKeys(prev => {
+        const next = { ...prev };
+        Object.keys(toFetchKeys).forEach(k => delete next[k]);
+        return next;
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [plan, d, foodLogs, isRegenerating]);
+
+  if (!isRegenerating && !regenerationError && (!plan || !plan.days || !plan.days.length)) {
     return null;
   }
 
-  const T = plan.targets || { kcal: 2150, proteinG: 135 };
-  const currentDay = plan.days[d] || plan.days[0];
+  const effectiveProfile = plan?.profile || profile || {};
+  const userDiet = effectiveProfile.diet || 'veg';
+  const T = plan?.targets || { kcal: 0, proteinG: 0 };
+  const currentDay = plan?.days?.[d] || plan?.days?.[0] || { meals: [] };
   const dayName = DAY_LABELS[d]?.full || 'Monday';
 
-  // Toggle meal completion with persistence
+  const enrichMealWithImage = (targetMeal, targetDayIdx = d) => {
+    if (!targetMeal) return targetMeal;
+    const targetLog = foodLogs.find(
+      l => Number(l.dayIdx) === Number(targetDayIdx) && l.slot === targetMeal.slot
+    );
+    const pName = getMealPrimaryDishName(
+      targetMeal,
+      targetLog?.isCustom ? targetLog.mealTitle : ''
+    );
+    const key = normalizeRecipeKey(pName);
+    const cached = mealImages[key] || getCachedMealImage(pName);
+    if (cached?.imageUrl) {
+      return {
+        ...targetMeal,
+        imageUrl: cached.imageUrl,
+        imageSource: cached.imageSource,
+        imageAlt: cached.altText
+      };
+    }
+    return targetMeal;
+  };
+
+  // Toggle meal completion with plan-scoped persistence
   const toggleMealDone = (slotKey) => {
+    if (isRegenerating) return;
     setCompletedMeals((prev) => {
       const next = {
         ...prev,
         [slotKey]: !prev[slotKey]
       };
       try {
-        localStorage.setItem('planmydiet_completed_meals', JSON.stringify(next));
+        localStorage.setItem(completedStorageKey, JSON.stringify(next));
       } catch (e) {}
       return next;
     });
   };
 
   // Check if every meal of every day in the plan is completed / logged (21 meals)
-  const totalMealsInPlan = plan.days.reduce((acc, day) => acc + (day.meals?.length || 0), 0);
+  const totalMealsInPlan = !isRegenerating && plan?.days
+    ? plan.days.reduce((acc, day) => acc + (day.meals?.length || 0), 0)
+    : 0;
   const isAllWeekCompleted =
+    !isRegenerating &&
     totalMealsInPlan > 0 &&
     plan.days.every((day, dayIdx) =>
       (day.meals || []).every((m) =>
@@ -104,8 +233,8 @@ export default function PlanDashboard({
       )
     );
 
-  // If a meal is selected, render the dedicated Meal Details Page
-  if (viewingMeal) {
+  // If a meal is selected (and not regenerating), render the dedicated Meal Details Page
+  if (!isRegenerating && viewingMeal && plan?.days?.length) {
     const currentLogForViewing = foodLogs.find(
       l => Number(l.dayIdx) === Number(d) && l.slot === viewingMeal.slot
     );
@@ -118,8 +247,9 @@ export default function PlanDashboard({
         const nextSlot = slots[curSlotIdx + 1];
         const nextMeal = currentDay.meals.find((m) => m.slot === nextSlot);
         if (nextMeal) {
-          if (onNavigateRecipe) onNavigateRecipe(d, nextSlot, nextMeal);
-          else if (setViewingMeal) setViewingMeal(nextMeal);
+          const enriched = enrichMealWithImage(nextMeal, d);
+          if (onNavigateRecipe) onNavigateRecipe(d, nextSlot, enriched);
+          else if (setViewingMeal) setViewingMeal(enriched);
         }
       } else {
         const nextDayIdx = (d + 1) % plan.days.length;
@@ -127,8 +257,9 @@ export default function PlanDashboard({
         const nextDayMeals = plan.days[nextDayIdx]?.meals || [];
         const nextBreakfast = nextDayMeals.find((m) => m.slot === 'breakfast') || nextDayMeals[0];
         if (nextBreakfast) {
-          if (onNavigateRecipe) onNavigateRecipe(nextDayIdx, 'breakfast', nextBreakfast);
-          else if (setViewingMeal) setViewingMeal(nextBreakfast);
+          const enriched = enrichMealWithImage(nextBreakfast, nextDayIdx);
+          if (onNavigateRecipe) onNavigateRecipe(nextDayIdx, 'breakfast', enriched);
+          else if (setViewingMeal) setViewingMeal(enriched);
         }
       }
     };
@@ -136,9 +267,10 @@ export default function PlanDashboard({
     return (
       <>
         <MealDetailsPage
-          meal={viewingMeal}
+          meal={enrichMealWithImage(viewingMeal, d)}
           dayIdx={d}
           dayName={dayName}
+          diet={userDiet}
           onBack={() => {
             if (setViewingMeal) setViewingMeal(null);
           }}
@@ -189,7 +321,8 @@ export default function PlanDashboard({
   const targetCarbs = Math.round((T.kcal * 0.5) / 4);
 
   // --- ANALYTICS CALCULATED FROM ACTUAL FOOD LOGS ---
-  const dayLogs = foodLogs.filter(l => Number(l.dayIdx) === Number(d));
+  const activeLogs = isRegenerating ? [] : foodLogs;
+  const dayLogs = activeLogs.filter(l => Number(l.dayIdx) === Number(d));
   const hasDayLogs = dayLogs.length > 0;
 
   const dayTotals = dayLogs.reduce(
@@ -215,9 +348,9 @@ export default function PlanDashboard({
   const carbsPct = targetCarbs > 0 && hasDayLogs ? Math.min(100, Math.round((dayCarbs / targetCarbs) * 100)) : 0;
 
   // Micronutrients dynamically calculated from logged food
-  const fiberG = Math.round(dayTotals.fibreG || (dayKcal > 0 ? (dayKcal / T.kcal) * 35 : 0));
-  const ironMg = Math.round(dayKcal > 0 ? (dayKcal / T.kcal) * 18 : 0);
-  const calciumMg = Math.round(dayKcal > 0 ? (dayKcal / T.kcal) * 1000 : 0);
+  const fiberG = Math.round(dayTotals.fibreG || (dayKcal > 0 && T.kcal > 0 ? (dayKcal / T.kcal) * 35 : 0));
+  const ironMg = Math.round(dayKcal > 0 && T.kcal > 0 ? (dayKcal / T.kcal) * 18 : 0);
+  const calciumMg = Math.round(dayKcal > 0 && T.kcal > 0 ? (dayKcal / T.kcal) * 1000 : 0);
 
   const fiberPct = Math.min(100, Math.round((fiberG / 35) * 100));
   const ironPct = Math.min(100, Math.round((ironMg / 18) * 100));
@@ -225,11 +358,11 @@ export default function PlanDashboard({
 
   // Count of days that have at least one actual food log
   const trackedDayIndices = [0, 1, 2, 3, 4, 5, 6].filter(idx =>
-    foodLogs.some(l => Number(l.dayIdx) === idx)
+    activeLogs.some(l => Number(l.dayIdx) === idx)
   );
   const trackedDaysCount = trackedDayIndices.length;
 
-  const totalWeeklyLoggedKcal = foodLogs.reduce((acc, l) => acc + Number(l.totals?.kcal || 0), 0);
+  const totalWeeklyLoggedKcal = activeLogs.reduce((acc, l) => acc + Number(l.totals?.kcal || 0), 0);
   const avgDailyLoggedKcal = trackedDaysCount > 0 ? Math.round(totalWeeklyLoggedKcal / trackedDaysCount) : null;
 
   return (
@@ -239,6 +372,7 @@ export default function PlanDashboard({
         <div className="pd-top-status" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
           <button
             onClick={onBack}
+            disabled={isRegenerating}
             style={{
               background: 'none',
               border: 'none',
@@ -246,7 +380,8 @@ export default function PlanDashboard({
               fontFamily: 'Manrope, sans-serif',
               fontWeight: 700,
               fontSize: '13px',
-              cursor: 'pointer',
+              cursor: isRegenerating ? 'not-allowed' : 'pointer',
+              opacity: isRegenerating ? 0.5 : 1,
               display: 'flex',
               alignItems: 'center',
               gap: '6px',
@@ -263,7 +398,7 @@ export default function PlanDashboard({
           </button>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            {isAllWeekCompleted && onOpenFeedback && (
+            {isAllWeekCompleted && onOpenFeedback && !isRegenerating && (
               <button
                 onClick={onOpenFeedback}
                 className="pd-top-feedback-btn"
@@ -274,7 +409,7 @@ export default function PlanDashboard({
             )}
             <button
               onClick={onGrocery}
-              disabled={busy}
+              disabled={busy || isRegenerating}
               className="pd-top-grocery-btn"
               title="Open Grocery List"
               style={{
@@ -284,7 +419,8 @@ export default function PlanDashboard({
                 fontFamily: 'Manrope, sans-serif',
                 fontWeight: 700,
                 fontSize: '13px',
-                cursor: 'pointer',
+                cursor: busy || isRegenerating ? 'not-allowed' : 'pointer',
+                opacity: busy || isRegenerating ? 0.55 : 1,
                 display: 'flex',
                 alignItems: 'center',
                 gap: '7px',
@@ -299,11 +435,11 @@ export default function PlanDashboard({
                 <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
               </svg>
               <span>Grocery List</span>
-              {groceryMeals && groceryMeals.length > 0 && (
+              {groceryMeals && groceryMeals.length > 0 && !isRegenerating && (
                 <span className="pd-grocery-badge">{groceryMeals.length}</span>
               )}
             </button>
-            <div className="pd-status-dot" title="Plan Active & Synced" />
+            <div className="pd-status-dot" title={isRegenerating ? 'Updating plan…' : 'Plan Active & Synced'} />
           </div>
         </div>
 
@@ -319,13 +455,19 @@ export default function PlanDashboard({
             </div>
             <div className="pd-protocol-meta">
               <div className="pd-protocol-eyebrow">
-                WEEKLY TARGET PROTOCOL · <span>Personalized Wellness</span>
+                WEEKLY TARGET PROTOCOL · <span>{isRegenerating ? 'Recalibrating Baseline…' : 'Personalized Wellness'}</span>
               </div>
-              <div className="pd-protocol-value-row">
-                <span className="pd-protocol-number">{weeklyKcal.toLocaleString()}</span>
-                <span className="pd-protocol-unit">kcal / week</span>
-                <span className="pd-protocol-subtext">({T.kcal.toLocaleString()} kcal / day baseline)</span>
-              </div>
+              {isRegenerating ? (
+                <div className="pd-protocol-value-row">
+                  <div className="pd-skeleton-pill" style={{ width: '190px', height: '28px' }} />
+                </div>
+              ) : (
+                <div className="pd-protocol-value-row">
+                  <span className="pd-protocol-number">{weeklyKcal.toLocaleString()}</span>
+                  <span className="pd-protocol-unit">kcal / week</span>
+                  <span className="pd-protocol-subtext">({T.kcal.toLocaleString()} kcal / day baseline)</span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -335,7 +477,7 @@ export default function PlanDashboard({
                 <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
                 <polyline points="22 4 12 14.01 9 11.01" />
               </svg>
-              <span>7-Day Envelope Optimal</span>
+              <span>{isRegenerating ? 'Generating Fresh Plan' : '7-Day Envelope Optimal'}</span>
             </div>
             <div className="pd-rhythm-badge">STUDENT RHYTHM</div>
           </div>
@@ -347,28 +489,33 @@ export default function PlanDashboard({
             <span className="pd-calendar-title">SELECT DAY CALENDAR</span>
             <div className="pd-calendar-tracking">
               <span className="tracking-dot" />
-              <span>Tracking Active Week</span>
+              <span>{isRegenerating ? 'Recalculating 7-Day Plan…' : 'Tracking Active Week'}</span>
             </div>
           </div>
 
           <div className="pd-calendar-ribbon">
             {DAY_LABELS.map((item, idx) => {
               const isActive = idx === d;
-              const dayLogsForIdx = foodLogs.filter(l => Number(l.dayIdx) === idx);
-              const isFullyCompleted = ['breakfast', 'lunch', 'dinner'].every(
-                (slot) => dayLogsForIdx.some(l => l.slot === slot) || completedMeals[`${idx}-${slot}`]
-              );
-              const isPartiallyTracked = dayLogsForIdx.length > 0;
+              const dayLogsForIdx = isRegenerating ? [] : foodLogs.filter(l => Number(l.dayIdx) === idx);
+              const isFullyCompleted =
+                !isRegenerating &&
+                ['breakfast', 'lunch', 'dinner'].every(
+                  (slot) => dayLogsForIdx.some(l => l.slot === slot) || completedMeals[`${idx}-${slot}`]
+                );
+              const isPartiallyTracked = !isRegenerating && dayLogsForIdx.length > 0;
 
               return (
                 <button
                   key={item.short}
+                  disabled={isRegenerating}
                   className={`pd-day-pill ${isActive ? 'active' : ''} ${isFullyCompleted ? 'completed' : ''}`}
                   onClick={() => {
-                    if (setD) setD(idx);
+                    if (!isRegenerating && setD) setD(idx);
                   }}
                   title={
-                    isFullyCompleted
+                    isRegenerating
+                      ? 'Updating meal plan…'
+                      : isFullyCompleted
                       ? `${item.full} (All 3 Meals Logged)`
                       : isPartiallyTracked
                       ? `${item.full} (${dayLogsForIdx.length} meals logged)`
@@ -394,8 +541,10 @@ export default function PlanDashboard({
             <div className="pd-meals-header">
               <div className="pd-meals-title-cluster">
                 <h2 className="pd-day-heading">{dayName}'s Meals</h2>
-                <span className="pd-courses-badge">3 courses planned</span>
-                {['breakfast', 'lunch', 'dinner'].every((slot) =>
+                <span className="pd-courses-badge">
+                  {isRegenerating ? 'Updating plan…' : '3 courses planned'}
+                </span>
+                {!isRegenerating && ['breakfast', 'lunch', 'dinner'].every((slot) =>
                   foodLogs.some(l => Number(l.dayIdx) === Number(d) && l.slot === slot) ||
                   completedMeals[`${d}-${slot}`]
                 ) && (
@@ -409,7 +558,13 @@ export default function PlanDashboard({
                     <path d="M11 20A7 7 0 0 1 4 13c0-4 3.5-7.5 7-10 3.5 2.5 7 6 7 10a7 7 0 0 1-7 7z" />
                     <path d="M11 10v10" />
                   </svg>
-                  <span>All Vegetarian</span>
+                  <span>
+                    {userDiet === 'vegan'
+                      ? '100% Plant-Based'
+                      : userDiet === 'nonveg'
+                      ? 'Non-Vegetarian'
+                      : 'All Vegetarian'}
+                  </span>
                 </div>
                 <div className="pd-tag-pill">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -420,8 +575,51 @@ export default function PlanDashboard({
               </div>
             </div>
 
-            {/* 3 MEAL CARDS */}
-            {currentDay.meals.map((meal) => {
+            {regenerationError && !isRegenerating && (
+              <div className="pd-regen-error-card" role="alert">
+                <p style={{ margin: '0 0 12px 0', fontWeight: 600 }}>
+                  {regenerationError}
+                </p>
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                  {onRetryRegenerate && (
+                    <button className="pd-done-btn" onClick={onRetryRegenerate}>
+                      Retry Plan Generation
+                    </button>
+                  )}
+                  {onEditQuestionnaire && (
+                    <button className="pd-action-link" onClick={onEditQuestionnaire}>
+                      Adjust Questionnaire Preferences
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* LOADING SKELETON MEAL CARDS (Prevents showing stale meals during regeneration) */}
+            {isRegenerating ? (
+              ['breakfast', 'lunch', 'dinner'].map((slot) => (
+                <div className="pd-meal-card pd-meal-card-skeleton" key={`skel-${slot}`} aria-busy="true">
+                  <div className="pd-meal-thumb-container">
+                    <div className="pd-thumb-skeleton" />
+                  </div>
+                  <div className="pd-meal-middle" style={{ gap: '10px' }}>
+                    <div className="pd-skeleton-pill" style={{ width: '42%', height: '12px' }} />
+                    <div className="pd-skeleton-pill" style={{ width: '78%', height: '22px' }} />
+                    <div className="pd-skeleton-pill" style={{ width: '62%', height: '14px' }} />
+                    <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
+                      <div className="pd-skeleton-pill" style={{ width: '72px', height: '24px' }} />
+                      <div className="pd-skeleton-pill" style={{ width: '80px', height: '24px' }} />
+                      <div className="pd-skeleton-pill" style={{ width: '74px', height: '24px' }} />
+                    </div>
+                  </div>
+                  <div className="pd-meal-right">
+                    <div className="pd-skeleton-pill" style={{ width: '96px', height: '34px', borderRadius: '9999px' }} />
+                  </div>
+                </div>
+              ))
+            ) : (
+            /* 3 MEAL CARDS */
+            currentDay.meals.map((meal) => {
               const slot = meal.slot || 'lunch';
               const meta = SLOT_META[slot] || SLOT_META.lunch;
               const slotKey = `${d}-${slot}`;
@@ -440,23 +638,67 @@ export default function PlanDashboard({
               const carbs = log ? Math.round(log.totals?.carbsG || 0) : Math.round(meal.totals?.carbsG || (kcal * 0.5) / 4);
               const fat = log ? Math.round(log.totals?.fatG || 0) : Math.round(meal.totals?.fatG || (kcal * 0.25) / 9);
 
+              // Image lookup & loading state
+              const primaryDishName = getMealPrimaryDishName(meal, log?.isCustom ? log.mealTitle : '');
+              const recipeKey = normalizeRecipeKey(primaryDishName);
+              const imgEntry =
+                mealImages[recipeKey] ||
+                getCachedMealImage(primaryDishName) ||
+                (!log?.isCustom && meal.imageUrl
+                  ? { recipeKey, imageUrl: meal.imageUrl, imageSource: meal.imageSource || 'unsplash', altText: mealTitle }
+                  : null);
+              const isFetchingImg = Boolean(loadingImageKeys[recipeKey]);
+              const activeImgUrl = imgEntry?.imageUrl || (isFetchingImg ? '' : FALLBACK_MEAL_IMAGE);
+              const isImgReady = Boolean(activeImgUrl && (loadedImgUrls[activeImgUrl] || activeImgUrl === FALLBACK_MEAL_IMAGE));
+
+              const handleOpenRecipe = () => {
+                const enriched = {
+                  ...meal,
+                  imageUrl: imgEntry?.imageUrl || activeImgUrl || FALLBACK_MEAL_IMAGE,
+                  imageSource: imgEntry?.imageSource || 'fallback',
+                  imageAlt: imgEntry?.altText || mealTitle
+                };
+                if (onNavigateRecipe) onNavigateRecipe(d, slot, enriched);
+                else if (setViewingMeal) setViewingMeal(enriched);
+              };
+
               return (
                 <div
                   className={`pd-meal-card ${isDone ? 'meal-completed' : ''}`}
                   key={slot}
-                  onClick={() => {
-                    if (onNavigateRecipe) onNavigateRecipe(d, slot, meal);
-                    else if (setViewingMeal) setViewingMeal(meal);
-                  }}
+                  onClick={handleOpenRecipe}
                   title="Click to view recipe details"
                 >
                   {/* LEFT: Larger Food Image (124-128px) */}
                   <div className="pd-meal-thumb-container">
-                    <img
-                      src="/hero-food.png"
-                      alt={mealTitle}
-                      style={{ objectPosition: meta.thumbOffset }}
-                    />
+                    {(!isImgReady || isFetchingImg) && <div className="pd-thumb-skeleton" aria-hidden="true" />}
+                    {activeImgUrl && (
+                      <img
+                        src={activeImgUrl}
+                        alt={imgEntry?.altText || mealTitle}
+                        className={isImgReady ? '' : 'img-loading'}
+                        style={{
+                          objectPosition: activeImgUrl === FALLBACK_MEAL_IMAGE ? meta.thumbOffset : 'center'
+                        }}
+                        onLoad={() => {
+                          setLoadedImgUrls(prev => (prev[activeImgUrl] ? prev : { ...prev, [activeImgUrl]: true }));
+                        }}
+                        onError={() => {
+                          if (activeImgUrl !== FALLBACK_MEAL_IMAGE) {
+                            markMealImageInvalid(primaryDishName);
+                            setMealImages(prev => ({
+                              ...prev,
+                              [recipeKey]: {
+                                recipeKey,
+                                imageUrl: FALLBACK_MEAL_IMAGE,
+                                imageSource: 'fallback',
+                                altText: mealTitle
+                              }
+                            }));
+                          }
+                        }}
+                      />
+                    )}
                     <span className="pd-prep-badge">{meta.prep}</span>
                     {isDone && (
                       <div className="pd-thumb-done-overlay" title="Meal logged">
@@ -529,8 +771,7 @@ export default function PlanDashboard({
                           className="pd-action-link"
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (onNavigateRecipe) onNavigateRecipe(d, slot, meal);
-                            else if (setViewingMeal) setViewingMeal(meal);
+                            handleOpenRecipe();
                           }}
                         >
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -592,7 +833,8 @@ export default function PlanDashboard({
                   </div>
                 </div>
               );
-            })}
+            })
+            )}
 
             {/* Quick button at bottom of meals column if all week meals done */}
             {isAllWeekCompleted && onOpenFeedback && (
@@ -786,37 +1028,68 @@ export default function PlanDashboard({
               <div className="pd-bars-chart">
                 {DAY_LABELS.map((item, idx) => {
                   const isCur = idx === d;
-                  const dayLogsForIdx = foodLogs.filter(l => Number(l.dayIdx) === idx);
+                  const dayLogsForIdx = activeLogs.filter(l => Number(l.dayIdx) === idx);
                   const isDayTracked = dayLogsForIdx.length > 0;
                   const dayLoggedKcal = isDayTracked
                     ? Math.round(dayLogsForIdx.reduce((acc, l) => acc + Number(l.totals?.kcal || 0), 0))
                     : null;
 
-                  const barH = isDayTracked
-                    ? Math.min(100, Math.max(20, Math.round((dayLoggedKcal / T.kcal) * 85)))
-                    : 16;
+                  const barH = isDayTracked && T.kcal > 0
+                    ? Math.min(100, Math.max(22, Math.round((dayLoggedKcal / T.kcal) * 88)))
+                    : 18;
+
+                  const shortDay = item.short[0] + item.short.slice(1).toLowerCase();
 
                   return (
-                    <div className="pd-bar-col" key={item.short}>
-                      <div
-                        className={`pd-bar-rect ${isDayTracked ? 'active' : 'untracked'} ${isCur ? 'current-day' : ''}`}
-                        style={{
-                          height: `${barH}%`,
-                          opacity: isDayTracked ? 1 : 0.4
-                        }}
-                        title={
-                          isDayTracked
-                            ? `${item.full}: ${dayLoggedKcal.toLocaleString()} kcal (${dayLogsForIdx.length} ${dayLogsForIdx.length === 1 ? 'meal' : 'meals'})`
-                            : `${item.full}: Not Tracked`
-                        }
-                      />
-                      <span className="pd-bar-label">{item.short[0]}</span>
-                      <span className="pd-bar-status-text">
-                        {isDayTracked ? `${dayLoggedKcal}` : 'Not Tracked'}
+                    <button
+                      type="button"
+                      className={`pd-bar-col ${isCur ? 'is-selected' : ''}`}
+                      key={item.short}
+                      disabled={isRegenerating}
+                      onClick={() => !isRegenerating && setD && setD(idx)}
+                      aria-label={
+                        isDayTracked
+                          ? `${item.full}: ${dayLoggedKcal.toLocaleString()} kcal`
+                          : `${item.full}: Not Tracked`
+                      }
+                      title={
+                        isDayTracked
+                          ? `${item.full}: ${dayLoggedKcal.toLocaleString()} kcal (${dayLogsForIdx.length} ${dayLogsForIdx.length === 1 ? 'meal' : 'meals'})`
+                          : `${item.full}: Not Tracked`
+                      }
+                    >
+                      <div className="pd-bar-track">
+                        <div
+                          className={`pd-bar-rect ${isDayTracked ? 'active' : 'untracked'} ${isCur ? 'current-day' : ''}`}
+                          style={{ height: `${barH}%` }}
+                        />
+                      </div>
+                      <span className={`pd-bar-label ${isCur ? 'current' : ''}`}>{shortDay}</span>
+                      <span className={`pd-bar-status-text ${isDayTracked ? 'tracked' : 'untracked'}`}>
+                        {isDayTracked ? dayLoggedKcal.toLocaleString() : '—'}
                       </span>
-                    </div>
+                    </button>
                   );
                 })}
+              </div>
+
+              <div className="pd-week-status-strip">
+                <span className="pd-week-selected-status">
+                  {dayName}:{' '}
+                  <strong>
+                    {hasDayLogs && !isRegenerating ? `${dayKcal.toLocaleString()} kcal` : 'Not Tracked'}
+                  </strong>
+                </span>
+                <div className="pd-week-legend" aria-hidden="true">
+                  <span className="pd-legend-item">
+                    <span className="pd-legend-swatch tracked" />
+                    Tracked
+                  </span>
+                  <span className="pd-legend-item">
+                    <span className="pd-legend-swatch untracked" />
+                    Not Tracked
+                  </span>
+                </div>
               </div>
 
               <div className="pd-week-ceiling-note">

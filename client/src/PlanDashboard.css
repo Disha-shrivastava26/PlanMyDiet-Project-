@@ -477,7 +477,25 @@
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 0.3s ease;
+  transition: transform 0.3s ease, opacity 0.25s ease;
+}
+
+.pd-meal-thumb-container img.img-loading {
+  opacity: 0;
+}
+
+.pd-thumb-skeleton {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #EFE8DC 25%, #F8F4EC 50%, #EFE8DC 75%);
+  background-size: 200% 100%;
+  animation: pdImgShimmer 1.4s ease-in-out infinite;
+  z-index: 1;
+}
+
+@keyframes pdImgShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
 }
 
 .pd-meal-card:hover .pd-meal-thumb-container img {
@@ -882,15 +900,18 @@
   background: var(--pd-card);
   border: 1px solid var(--pd-border);
   border-radius: 20px;
-  padding: 20px 24px;
+  padding: 20px 22px;
   box-shadow: 0 4px 16px rgba(19, 54, 38, 0.03);
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 .pd-week-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
+  gap: 8px;
 }
 
 .pd-week-title {
@@ -902,36 +923,66 @@
 
 .pd-week-tracked-count {
   font-size: 12px;
+  font-weight: 600;
   color: var(--pd-text-subtle);
 }
 
 .pd-bars-chart {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  height: 76px;
-  padding: 0 6px 10px 6px;
-  border-bottom: 1px solid var(--pd-border);
-  gap: 10px;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  align-items: end;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .pd-bar-col {
+  background: transparent;
+  border: none;
+  padding: 4px 0;
+  margin: 0;
+  font: inherit;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  flex: 1;
-  height: 100%;
-  justify-content: flex-end;
+  gap: 5px;
+  min-width: 0;
+  cursor: pointer;
+  border-radius: 10px;
+  transition: background-color 0.15s ease;
+}
+
+.pd-bar-col:hover:not(:disabled) {
+  background-color: var(--pd-sand-light);
+}
+
+.pd-bar-col:disabled {
+  cursor: default;
+}
+
+.pd-bar-col.is-selected {
+  background-color: #F6F0E6;
+}
+
+.pd-bar-track {
+  width: 100%;
+  height: 68px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 2px 6px 2px;
+  border-bottom: 1px solid var(--pd-border);
+  box-sizing: border-box;
 }
 
 .pd-bar-rect {
-  width: 100%;
-  max-width: 24px;
+  width: 18px;
+  max-width: 100%;
   border-radius: 5px;
   background-color: #EFE8DC;
-  transition: all 0.3s ease;
-  min-height: 8px;
+  transition: all 0.25s ease;
+  min-height: 10px;
+  box-sizing: border-box;
 }
 
 .pd-bar-rect.active {
@@ -939,8 +990,9 @@
 }
 
 .pd-bar-rect.untracked {
-  background-color: #EAE3D6;
-  border: 1px dashed #D6CBBA;
+  background-color: #EFE8DC;
+  border: 1.5px dashed #CFC3AE;
+  opacity: 0.85;
 }
 
 .pd-bar-rect.current-day {
@@ -948,17 +1000,86 @@
 }
 
 .pd-bar-label {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   color: var(--pd-text-subtle);
+  line-height: 1.1;
+}
+
+.pd-bar-label.current {
+  color: var(--pd-rust);
+  font-weight: 800;
 }
 
 .pd-bar-status-text {
-  font-size: 9.5px;
-  font-weight: 600;
-  color: var(--pd-text-subtle);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--pd-green);
   white-space: nowrap;
-  letter-spacing: -0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  line-height: 1.1;
+}
+
+.pd-bar-status-text.untracked {
+  color: #9BA79F;
+  font-weight: 600;
+}
+
+.pd-week-status-strip {
+  margin-top: 12px;
+  padding: 8px 12px;
+  background-color: #FAF6ED;
+  border-radius: 10px;
+  border: 1px solid var(--pd-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pd-week-selected-status {
+  font-size: 11.5px;
+  color: var(--pd-text-muted);
+}
+
+.pd-week-selected-status strong {
+  color: var(--pd-green);
+  font-weight: 700;
+}
+
+.pd-week-legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 10.5px;
+  color: var(--pd-text-subtle);
+  font-weight: 600;
+}
+
+.pd-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pd-legend-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.pd-legend-swatch.tracked {
+  background-color: var(--pd-green);
+}
+
+.pd-legend-swatch.untracked {
+  background-color: #EFE8DC;
+  border: 1.5px dashed #CFC3AE;
+  box-sizing: border-box;
 }
 
 .pd-custom-tag {
@@ -1310,4 +1431,31 @@
     width: 100%;
     justify-content: center;
   }
+}
+
+/* Plan Regeneration Skeleton & Recovery Cards */
+.pd-meal-card-skeleton {
+  cursor: wait;
+  pointer-events: none;
+}
+
+.pd-meal-card-skeleton:hover {
+  transform: none;
+  box-shadow: 0 4px 16px rgba(19, 54, 38, 0.03);
+}
+
+.pd-skeleton-pill {
+  border-radius: 8px;
+  background: linear-gradient(90deg, #EFE8DC 25%, #F8F4EC 50%, #EFE8DC 75%);
+  background-size: 200% 100%;
+  animation: pdImgShimmer 1.4s ease-in-out infinite;
+}
+
+.pd-regen-error-card {
+  background-color: #FCEEE7;
+  border: 1px solid #F4CFC0;
+  color: var(--pd-rust);
+  border-radius: 18px;
+  padding: 20px 24px;
+  font-size: 14px;
 }

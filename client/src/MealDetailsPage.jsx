@@ -1,11 +1,19 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { extractMealIngredients } from './groceryUtils';
+import {
+  FALLBACK_MEAL_IMAGE,
+  getMealPrimaryDishName,
+  getCachedMealImage,
+  fetchMealImage,
+  markMealImageInvalid
+} from './services/mealImageService';
 import './MealDetailsPage.css';
 
 export default function MealDetailsPage({
   meal,
   dayIdx = 0,
   dayName = 'Monday',
+  diet = 'veg',
   onBack,
   isCompleted = false,
   onToggleCompleted,
@@ -17,6 +25,62 @@ export default function MealDetailsPage({
   onOpenLogModal
 }) {
   const [toastMsg, setToastMsg] = useState('');
+
+  const primaryDishName = meal
+    ? getMealPrimaryDishName(meal, foodLog?.isCustom ? foodLog.mealTitle : '')
+    : '';
+
+  const [heroImage, setHeroImage] = useState(() => {
+    if (meal?.imageUrl && !foodLog?.isCustom) {
+      return {
+        imageUrl: meal.imageUrl,
+        imageSource: meal.imageSource || 'unsplash',
+        altText: meal.imageAlt || primaryDishName
+      };
+    }
+    return getCachedMealImage(primaryDishName);
+  });
+  const [isImgLoaded, setIsImgLoaded] = useState(false);
+  const heroImgRef = useRef(null);
+
+  useEffect(() => {
+    if (heroImgRef.current?.complete && heroImgRef.current.naturalWidth > 0) {
+      setIsImgLoaded(true);
+    }
+  }, [heroImage?.imageUrl]);
+
+  useEffect(() => {
+    if (!meal) return;
+    setIsImgLoaded(false);
+
+    // 1. Always prioritize already-attached image passed from Dashboard meal card
+    if (meal.imageUrl && !foodLog?.isCustom) {
+      setHeroImage({
+        imageUrl: meal.imageUrl,
+        imageSource: meal.imageSource || 'unsplash',
+        altText: meal.imageAlt || primaryDishName
+      });
+      return;
+    }
+
+    // 2. Check synchronous client cache (reuses dashboard choice without network request)
+    const cached = getCachedMealImage(primaryDishName);
+    if (cached) {
+      setHeroImage(cached);
+      return;
+    }
+
+    // 3. Only resolve via backend (SQLite cache -> Unsplash) if cold-loaded directly by URL
+    let cancelled = false;
+    fetchMealImage(primaryDishName, diet).then((entry) => {
+      if (!cancelled) {
+        setHeroImage(entry);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [meal, dayIdx, foodLog, primaryDishName, diet]);
 
   if (!meal) return null;
 
@@ -138,11 +202,30 @@ export default function MealDetailsPage({
 
         {/* Hero Food Photography */}
         <div className="mdp-hero-image-box">
-          <img
-            src="/hero-food.png"
-            alt={mealTitle}
-            className="mdp-hero-image"
-          />
+          {(!heroImage || !isImgLoaded) && (
+            <div className="mdp-hero-skeleton" aria-hidden="true" />
+          )}
+          {heroImage?.imageUrl && (
+            <img
+              ref={heroImgRef}
+              src={heroImage.imageUrl}
+              alt={heroImage.altText || mealTitle}
+              className={`mdp-hero-image ${isImgLoaded ? '' : 'img-loading'}`}
+              onLoad={() => setIsImgLoaded(true)}
+              onError={() => {
+                if (heroImage.imageUrl !== FALLBACK_MEAL_IMAGE) {
+                  markMealImageInvalid(primaryDishName);
+                  setHeroImage({
+                    imageUrl: FALLBACK_MEAL_IMAGE,
+                    imageSource: 'fallback',
+                    altText: mealTitle
+                  });
+                } else {
+                  setIsImgLoaded(true);
+                }
+              }}
+            />
+          )}
         </div>
 
         {/* 3-Column Meta Strip: Prep Time | Cook Time | Servings */}

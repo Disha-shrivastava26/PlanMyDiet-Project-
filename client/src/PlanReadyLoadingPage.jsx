@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import './Questionnaire.css';
 
-export default function PlanReadyLoadingPage({ busy, onProceed, onBack, exclusions = [] }) {
+export default function PlanReadyLoadingPage({ busy, onProceed, onBack, onHome, exclusions = [] }) {
   const [progress, setProgress] = useState(35);
   const [statusIdx, setStatusIdx] = useState(0);
 
@@ -46,7 +46,20 @@ export default function PlanReadyLoadingPage({ busy, onProceed, onBack, exclusio
                 <polyline points="12 19 5 12 12 5" />
               </svg>
             </button>
-            <div className="q-brand-logo" onClick={onBack} title="PlanMyDiet Home">
+            <div
+              className="q-brand-logo"
+              onClick={onHome || onBack}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  (onHome || onBack)();
+                }
+              }}
+              role="button"
+              tabIndex={0}
+              title="PlanMyDiet Home"
+              aria-label="Go to PlanMyDiet Home"
+            >
               <div className="q-brand-icon">
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M11 20A7 7 0 0 1 4 13c0-4 3.5-7.5 7-10 3.5 2.5 7 6 7 10a7 7 0 0 1-7 7z" />

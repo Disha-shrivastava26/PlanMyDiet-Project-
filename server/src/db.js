@@ -77,12 +77,40 @@ db.exec(`
     FOREIGN KEY (session_id) REFERENCES sessions(id)
   );
 
+  CREATE TABLE IF NOT EXISTS image_cache (
+    recipe_key TEXT PRIMARY KEY,
+    recipe_name TEXT NOT NULL,
+    image_url TEXT NOT NULL,
+    image_source TEXT NOT NULL,
+    query_used TEXT,
+    alt_text TEXT,
+    created_at TEXT
+  );
+
   CREATE INDEX IF NOT EXISTS idx_plans_session ON plans(session_id, is_active);
   CREATE INDEX IF NOT EXISTS idx_food_logs_session ON food_logs(session_id, day_idx, slot);
   CREATE INDEX IF NOT EXISTS idx_food_logs_date ON food_logs(session_id, logged_at);
 `);
 
+// Safe additive schema migrations for plan versioning & scoped food logs
+try {
+  db.exec('ALTER TABLE plans ADD COLUMN profile_hash TEXT;');
+} catch (e) {}
+try {
+  db.exec('ALTER TABLE food_logs ADD COLUMN plan_id TEXT;');
+} catch (e) {}
+db.exec('CREATE INDEX IF NOT EXISTS idx_food_logs_plan ON food_logs(session_id, plan_id, day_idx, slot);');
+
 // --- Helper Functions ---
+
+export function ensureSessionRow(sessionId) {
+  if (!sessionId) return;
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT OR IGNORE INTO sessions (id, created_at, updated_at)
+    VALUES (?, ?, ?)
+  `).run(sessionId, now, now);
+}
 
 export function getSession(sessionId) {
   if (!sessionId) return null;
@@ -146,52 +174,93 @@ export function getActivePlan(sessionId) {
   const stmt = db.prepare('SELECT * FROM plans WHERE session_id = ? AND is_active = 1 ORDER BY created_at DESC LIMIT 1');
   const row = stmt.get(sessionId);
   if (!row) return null;
+  const parsed = JSON.parse(row.plan_json);
+  const profileHash = row.profile_hash || parsed.profileHash || null;
   return {
     id: row.id,
     weekNumber: row.week_number,
-    plan: JSON.parse(row.plan_json),
+    profileHash,
+    plan: {
+      ...parsed,
+      planId: row.id,
+      weekNumber: row.week_number,
+      profileHash
+    },
     createdAt: row.created_at
   };
 }
 
-export function saveActivePlan(sessionId, planData, weekNumber = 1) {
+export function invalidateActivePlan(sessionId) {
+  if (!sessionId) return false;
+  const now = new Date().toISOString();
+  const res = db.prepare('UPDATE plans SET is_active = 0, updated_at = ? WHERE session_id = ? AND is_active = 1').run(now, sessionId);
+  return res.changes > 0;
+}
+
+export function saveActivePlan(sessionId, planData, weekNumber = 1, profileHash = null) {
+  ensureSessionRow(sessionId);
   const now = new Date().toISOString();
   const planId = `plan_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+
+  const enrichedPlan = {
+    ...planData,
+    planId,
+    weekNumber,
+    profileHash
+  };
 
   // Mark prior plans inactive for this session
   db.prepare('UPDATE plans SET is_active = 0, updated_at = ? WHERE session_id = ?').run(now, sessionId);
 
   // Insert active plan
   db.prepare(`
-    INSERT INTO plans (id, session_id, week_number, plan_json, is_active, created_at, updated_at)
-    VALUES (?, ?, ?, ?, 1, ?, ?)
-  `).run(planId, sessionId, weekNumber, JSON.stringify(planData), now, now);
+    INSERT INTO plans (id, session_id, week_number, plan_json, profile_hash, is_active, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+  `).run(planId, sessionId, weekNumber, JSON.stringify(enrichedPlan), profileHash, now, now);
+
+  // Clear any old grocery state linked to previous plans
+  saveGroceryState(sessionId, { meals: [], servings: 1, checked: {} });
 
   return {
     id: planId,
     weekNumber,
-    plan: planData,
+    profileHash,
+    plan: enrichedPlan,
     createdAt: now
   };
 }
 
 // --- Food Logs ---
 
-export function getFoodLogs(sessionId, dayIdx = null) {
+export function getFoodLogs(sessionId, dayIdx = null, planId = undefined) {
   if (!sessionId) return [];
+  const effectivePlanId = planId !== undefined ? planId : (getActivePlan(sessionId)?.id || null);
+
   let stmt;
   let rows;
-  if (dayIdx !== null && dayIdx !== undefined) {
-    stmt = db.prepare('SELECT * FROM food_logs WHERE session_id = ? AND day_idx = ? ORDER BY logged_at ASC');
-    rows = stmt.all(sessionId, Number(dayIdx));
+  if (effectivePlanId) {
+    if (dayIdx !== null && dayIdx !== undefined) {
+      stmt = db.prepare('SELECT * FROM food_logs WHERE session_id = ? AND plan_id = ? AND day_idx = ? ORDER BY logged_at ASC');
+      rows = stmt.all(sessionId, effectivePlanId, Number(dayIdx));
+    } else {
+      stmt = db.prepare('SELECT * FROM food_logs WHERE session_id = ? AND plan_id = ? ORDER BY day_idx ASC, logged_at ASC');
+      rows = stmt.all(sessionId, effectivePlanId);
+    }
   } else {
-    stmt = db.prepare('SELECT * FROM food_logs WHERE session_id = ? ORDER BY day_idx ASC, logged_at ASC');
-    rows = stmt.all(sessionId);
+    // Only return unscoped logs if no active plan exists (e.g., standalone log tests)
+    if (dayIdx !== null && dayIdx !== undefined) {
+      stmt = db.prepare("SELECT * FROM food_logs WHERE session_id = ? AND (plan_id IS NULL OR plan_id = '') AND day_idx = ? ORDER BY logged_at ASC");
+      rows = stmt.all(sessionId, Number(dayIdx));
+    } else {
+      stmt = db.prepare("SELECT * FROM food_logs WHERE session_id = ? AND (plan_id IS NULL OR plan_id = '') ORDER BY day_idx ASC, logged_at ASC");
+      rows = stmt.all(sessionId);
+    }
   }
 
   return rows.map(r => ({
     id: r.id,
     sessionId: r.session_id,
+    planId: r.plan_id || null,
     dayIdx: r.day_idx,
     slot: r.slot,
     mealTitle: r.meal_title,
@@ -213,9 +282,12 @@ export function getFoodLogs(sessionId, dayIdx = null) {
 }
 
 export function addFoodLog(sessionId, logData) {
+  ensureSessionRow(sessionId);
   const now = new Date().toISOString();
   const id = `log_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
+  const activePlan = logData.planId ? { id: logData.planId } : getActivePlan(sessionId);
+  const planId = activePlan?.id || null;
   const dayIdx = Number(logData.dayIdx ?? 0);
   const slot = String(logData.slot || 'lunch').toLowerCase();
   const mealTitle = String(logData.mealTitle || logData.mealName || 'Meal');
@@ -241,8 +313,10 @@ export function addFoodLog(sessionId, logData) {
   const notes = String(logData.notes || '');
   const loggedAt = logData.loggedAt || now;
 
-  // If a log already exists for this exact slot on this day, we can update or replace it
-  const existing = db.prepare('SELECT id FROM food_logs WHERE session_id = ? AND day_idx = ? AND slot = ?').get(sessionId, dayIdx, slot);
+  // Check if a log already exists for this exact plan version, day, and slot
+  const existing = planId
+    ? db.prepare('SELECT id FROM food_logs WHERE session_id = ? AND plan_id = ? AND day_idx = ? AND slot = ?').get(sessionId, planId, dayIdx, slot)
+    : db.prepare("SELECT id FROM food_logs WHERE session_id = ? AND (plan_id IS NULL OR plan_id = '') AND day_idx = ? AND slot = ?").get(sessionId, dayIdx, slot);
 
   if (existing) {
     db.prepare(`
@@ -260,6 +334,7 @@ export function addFoodLog(sessionId, logData) {
     return {
       id: existing.id,
       sessionId,
+      planId,
       dayIdx,
       slot,
       mealTitle,
@@ -274,10 +349,10 @@ export function addFoodLog(sessionId, logData) {
   }
 
   db.prepare(`
-    INSERT INTO food_logs (id, session_id, day_idx, slot, meal_title, is_custom, servings, items_json, kcal, protein_g, carbs_g, fat_g, fibre_g, notes, logged_at, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO food_logs (id, session_id, plan_id, day_idx, slot, meal_title, is_custom, servings, items_json, kcal, protein_g, carbs_g, fat_g, fibre_g, notes, logged_at, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
-    id, sessionId, dayIdx, slot, mealTitle, isCustom, servings, JSON.stringify(items),
+    id, sessionId, planId, dayIdx, slot, mealTitle, isCustom, servings, JSON.stringify(items),
     totals.kcal, totals.proteinG, totals.carbsG, totals.fatG, totals.fibreG || 0,
     notes, loggedAt, now, now
   );
@@ -285,6 +360,7 @@ export function addFoodLog(sessionId, logData) {
   return {
     id,
     sessionId,
+    planId,
     dayIdx,
     slot,
     mealTitle,
@@ -373,6 +449,7 @@ export function getGroceryState(sessionId) {
 }
 
 export function saveGroceryState(sessionId, data) {
+  ensureSessionRow(sessionId);
   const now = new Date().toISOString();
   const mealsStr = JSON.stringify(data.meals || []);
   const servings = Math.max(1, Number(data.servings || 1));
@@ -394,6 +471,7 @@ export function saveGroceryState(sessionId, data) {
 // --- Feedbacks ---
 
 export function saveFeedback(sessionId, feedbackData) {
+  ensureSessionRow(sessionId);
   const now = new Date().toISOString();
   const id = `fb_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const weekNumber = Number(feedbackData.weekNumber || 1);
@@ -415,4 +493,52 @@ export function getFeedbacks(sessionId) {
     feedback: JSON.parse(r.feedback_json),
     createdAt: r.created_at
   }));
+}
+
+// --- Recipe Image Cache ---
+
+export function getCachedRecipeImage(recipeKey) {
+  if (!recipeKey) return null;
+  const row = db.prepare('SELECT * FROM image_cache WHERE recipe_key = ?').get(recipeKey);
+  if (!row) return null;
+  return {
+    recipeKey: row.recipe_key,
+    recipeName: row.recipe_name,
+    imageUrl: row.image_url,
+    imageSource: row.image_source,
+    queryUsed: row.query_used,
+    altText: row.alt_text,
+    createdAt: row.created_at
+  };
+}
+
+export function saveCachedRecipeImage(entry) {
+  if (!entry?.recipeKey || !entry?.imageUrl) return null;
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO image_cache (recipe_key, recipe_name, image_url, image_source, query_used, alt_text, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(recipe_key) DO UPDATE SET
+      recipe_name = excluded.recipe_name,
+      image_url = excluded.image_url,
+      image_source = excluded.image_source,
+      query_used = excluded.query_used,
+      alt_text = excluded.alt_text,
+      created_at = excluded.created_at
+  `).run(
+    entry.recipeKey,
+    entry.recipeName || '',
+    entry.imageUrl,
+    entry.imageSource || 'unsplash',
+    entry.queryUsed || '',
+    entry.altText || '',
+    now
+  );
+  return getCachedRecipeImage(entry.recipeKey);
+}
+
+export function deleteCachedRecipeImage(recipeKey) {
+  if (!recipeKey) return false;
+  const res = db.prepare('DELETE FROM image_cache WHERE recipe_key = ?').run(recipeKey);
+  return res.changes > 0;
 }
