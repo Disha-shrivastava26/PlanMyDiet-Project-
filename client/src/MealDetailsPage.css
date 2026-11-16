@@ -81,6 +81,20 @@
 }
 
 /* RECIPE TITLE */
+.mdp-title-section {
+  margin-bottom: 20px;
+}
+
+.mdp-slot-kicker {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: #9C3F22;
+  margin-bottom: 6px;
+}
+
 .mdp-recipe-title {
   font-family: 'Playfair Display', Georgia, serif;
   font-size: clamp(26px, 4vw, 36px);
@@ -88,45 +102,98 @@
   color: #133626;
   line-height: 1.22;
   letter-spacing: -0.015em;
-  margin: 0 0 20px 0;
+  margin: 0;
 }
 
-/* HERO FOOD PHOTOGRAPHY */
-.mdp-hero-image-box {
-  width: 100%;
-  height: 380px;
-  border-radius: 22px;
-  overflow: hidden;
-  box-shadow: 0 8px 30px rgba(19, 54, 38, 0.08);
+/* WHY THIS MEAL WAS SELECTED CARD */
+.mdp-selection-card {
+  background: linear-gradient(135deg, #FAF5ED 0%, #F5EFE3 100%);
+  border: 1px solid #E4DAC9;
+  border-radius: 20px;
+  padding: 22px 24px;
   margin-bottom: 20px;
-  background-color: #EFE8DC;
-  position: relative;
+  box-shadow: 0 4px 18px rgba(19, 54, 38, 0.04);
 }
 
-.mdp-hero-image {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-  transition: opacity 0.25s ease;
+.mdp-selection-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
 }
 
-.mdp-hero-image.img-loading {
-  opacity: 0;
+.mdp-selection-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background-color: #133626;
+  color: #FFFFFF;
+  padding: 5px 12px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
-.mdp-hero-skeleton {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, #EFE8DC 25%, #F8F4EC 50%, #EFE8DC 75%);
-  background-size: 200% 100%;
-  animation: mdpImgShimmer 1.4s ease-in-out infinite;
-  z-index: 1;
+.mdp-selection-target-tag {
+  font-size: 12px;
+  font-weight: 700;
+  color: #7A8B80;
 }
 
-@keyframes mdpImgShimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
+.mdp-selection-lead {
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: #2D4A3A;
+  margin: 0 0 16px 0;
+  font-weight: 500;
+}
+
+.mdp-selection-pillars {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid rgba(19, 54, 38, 0.08);
+  padding-top: 14px;
+}
+
+.mdp-selection-pillar {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.mdp-pillar-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-top: 6px;
+  flex-shrink: 0;
+}
+
+.mdp-pillar-dot.green {
+  background-color: #16A34A;
+}
+
+.mdp-pillar-dot.amber {
+  background-color: #D97706;
+}
+
+.mdp-pillar-dot.dark {
+  background-color: #133626;
+}
+
+.mdp-pillar-body {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #374151;
+}
+
+.mdp-pillar-body strong {
+  color: #133626;
+  font-weight: 700;
 }
 
 /* 3-COLUMN META STRIP (Prep, Cook, Servings) */
@@ -545,8 +612,8 @@
 }
 
 @media (max-width: 680px) {
-  .mdp-hero-image-box {
-    height: 240px;
+  .mdp-selection-card {
+    padding: 16px 16px;
   }
 
   .mdp-meta-strip {

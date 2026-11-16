@@ -1,13 +1,18 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState } from 'react';
 import { extractMealIngredients } from './groceryUtils';
-import {
-  FALLBACK_MEAL_IMAGE,
-  getMealPrimaryDishName,
-  getCachedMealImage,
-  fetchMealImage,
-  markMealImageInvalid
-} from './services/mealImageService';
 import './MealDetailsPage.css';
+
+function cleanDishName(name) {
+  if (!name) return '';
+  return String(name).replace(/\s*\([^)]*\)/g, '').trim();
+}
+
+function getPrimaryDishName(meal, customTitle = '') {
+  if (customTitle) return cleanDishName(customTitle);
+  if (!meal?.items?.length) return 'Nutrient Balanced Meal';
+  const mainDish = meal.items.find(x => x.role === 'main' || x.role === 'complete') || meal.items[0];
+  return cleanDishName(mainDish?.name || 'Meal');
+}
 
 export default function MealDetailsPage({
   meal,
@@ -26,62 +31,6 @@ export default function MealDetailsPage({
 }) {
   const [toastMsg, setToastMsg] = useState('');
 
-  const primaryDishName = meal
-    ? getMealPrimaryDishName(meal, foodLog?.isCustom ? foodLog.mealTitle : '')
-    : '';
-
-  const [heroImage, setHeroImage] = useState(() => {
-    if (meal?.imageUrl && !foodLog?.isCustom) {
-      return {
-        imageUrl: meal.imageUrl,
-        imageSource: meal.imageSource || 'unsplash',
-        altText: meal.imageAlt || primaryDishName
-      };
-    }
-    return getCachedMealImage(primaryDishName);
-  });
-  const [isImgLoaded, setIsImgLoaded] = useState(false);
-  const heroImgRef = useRef(null);
-
-  useEffect(() => {
-    if (heroImgRef.current?.complete && heroImgRef.current.naturalWidth > 0) {
-      setIsImgLoaded(true);
-    }
-  }, [heroImage?.imageUrl]);
-
-  useEffect(() => {
-    if (!meal) return;
-    setIsImgLoaded(false);
-
-    // 1. Always prioritize already-attached image passed from Dashboard meal card
-    if (meal.imageUrl && !foodLog?.isCustom) {
-      setHeroImage({
-        imageUrl: meal.imageUrl,
-        imageSource: meal.imageSource || 'unsplash',
-        altText: meal.imageAlt || primaryDishName
-      });
-      return;
-    }
-
-    // 2. Check synchronous client cache (reuses dashboard choice without network request)
-    const cached = getCachedMealImage(primaryDishName);
-    if (cached) {
-      setHeroImage(cached);
-      return;
-    }
-
-    // 3. Only resolve via backend (SQLite cache -> Unsplash) if cold-loaded directly by URL
-    let cancelled = false;
-    fetchMealImage(primaryDishName, diet).then((entry) => {
-      if (!cancelled) {
-        setHeroImage(entry);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [meal, dayIdx, foodLog, primaryDishName, diet]);
-
   if (!meal) return null;
 
   const mealKey = `${dayIdx}-${meal.slot}`;
@@ -91,20 +40,20 @@ export default function MealDetailsPage({
   const slotFormatted = slot.charAt(0).toUpperCase() + slot.slice(1);
 
   // Meal title
-  const cleanNames = meal.items.map(x => x.name.replace(/\s*\(.*\)/, ''));
+  const cleanNames = (meal.items || []).map(x => cleanDishName(x.name));
   const mealTitle =
     cleanNames.length > 1
       ? `${cleanNames[0]} with ${cleanNames.slice(1).join(' & ')}`
       : cleanNames[0] || 'Nutrient Balanced Meal';
 
   // Find dish types for cooking steps
-  const mainDish = meal.items.find(x => x.role === 'main' || x.role === 'complete') || meal.items[0];
-  const baseDish = meal.items.find(x => x.role === 'base');
-  const sideDish = meal.items.find(x => x.role === 'side');
+  const mainDish = meal.items?.find(x => x.role === 'main' || x.role === 'complete') || meal.items?.[0];
+  const baseDish = meal.items?.find(x => x.role === 'base');
+  const sideDish = meal.items?.find(x => x.role === 'side');
 
-  const mainName = mainDish?.name?.replace(/\s*\(.*\)/, '') || 'Main Dish';
-  const baseName = baseDish?.name?.replace(/\s*\(.*\)/, '') || 'Roti / Rice';
-  const sideName = sideDish?.name?.replace(/\s*\(.*\)/, '') || 'Mint Chutney';
+  const mainName = cleanDishName(mainDish?.name) || 'Main Dish';
+  const baseName = cleanDishName(baseDish?.name) || 'Roti / Rice';
+  const sideName = cleanDishName(sideDish?.name) || 'Salad / Accompaniment';
 
   // Macros
   const kcal = Math.round(meal.totals?.kcal || 0);
@@ -112,6 +61,27 @@ export default function MealDetailsPage({
   const carbs = Math.round(meal.totals?.carbsG || (kcal * 0.5) / 4);
   const fat = Math.round(meal.totals?.fatG || (kcal * 0.25) / 9);
   const fiber = Math.round(carbs * 0.18 || 7);
+  const proteinCalPercent = kcal > 0 ? Math.round((protein * 4 / kcal) * 100) : 20;
+
+  // Nutritional selection rationale based on meal slot & profile
+  const getSlotRationale = () => {
+    switch (slot) {
+      case 'breakfast':
+        return `Energizing Morning Fuel: Formulated with complex carbohydrates and ${protein}g bioavailable protein to replenish glycogen, stabilize morning cortisol, and provide sustained focus without blood sugar spikes.`;
+      case 'lunch':
+        return `Midday Metabolic Anchor: Supplies ${kcal} balanced calories with steady-release carbohydrates to prevent post-meal fatigue, power your afternoon activity, and maintain healthy glycemic control.`;
+      case 'dinner':
+      default:
+        return `Evening Restorative Balance: Thoughtfully proportioned at ${kcal} calories and ${protein}g protein to foster muscle repair and cellular recovery overnight without causing digestive heaviness before sleep.`;
+    }
+  };
+
+  const dietLabel = {
+    veg: 'Vegetarian',
+    vegan: 'Vegan',
+    nonveg: 'Non-Vegetarian',
+    eggetarian: 'Eggetarian'
+  }[diet] || 'Plant-Forward';
 
   // Dynamic cooking steps
   const COOKING_STEPS = [
@@ -119,25 +89,25 @@ export default function MealDetailsPage({
       step: 1,
       title: 'Aroma Tempering',
       time: '2 mins',
-      desc: 'Heat oil over medium flame, crackle cumin seeds, then sauté onions and green chillies until translucent.'
+      desc: 'Heat a small dash of cold-pressed oil over medium heat. Crackle cumin or mustard seeds, then gently sauté aromatics until translucent and fragrant.'
     },
     {
       step: 2,
-      title: 'Vegetable Sauté & Spices',
+      title: 'Vegetable & Spice Infusion',
       time: '4 mins',
-      desc: 'Add tomatoes and capsicum along with turmeric, coriander, and garam masala. Cook until soft and fragrant.'
+      desc: 'Add seasonal vegetables alongside ground turmeric, coriander, and mild spices. Cook on low heat to preserve vital micronutrients and release deep flavors.'
     },
     {
       step: 3,
       title: `${mainName} Simmer`,
       time: '5 mins',
-      desc: `Gently fold in fresh ${mainName.toLowerCase()}. Cook briefly on low heat so textures stay soft, tender, and infused.`
+      desc: `Incorporate fresh ${mainName.toLowerCase()}. Simmer briefly on gentle heat so flavors marry thoroughly while maintaining ideal texture and bioavailability.`
     },
     {
       step: 4,
-      title: `Warm ${baseName} & Plate`,
+      title: `Pair with ${baseName} & Plate`,
       time: '2 mins',
-      desc: `Warm ${baseName.toLowerCase()} on a hot skillet until spotted. Plate warm with fresh ${sideName.toLowerCase()} and enjoy.`
+      desc: `Warm ${baseName.toLowerCase()} evenly on a dry griddle. Plate warm alongside ${sideName.toLowerCase()} for a wholesome, mindful meal.`
     }
   ];
 
@@ -197,35 +167,48 @@ export default function MealDetailsPage({
           </div>
         </div>
 
-        {/* Recipe Title */}
-        <h1 className="mdp-recipe-title">{mealTitle}</h1>
+        {/* Recipe Title & Slot Subtitle */}
+        <div className="mdp-title-section">
+          <span className="mdp-slot-kicker">{slotFormatted} Recommendation</span>
+          <h1 className="mdp-recipe-title">{mealTitle}</h1>
+        </div>
 
-        {/* Hero Food Photography */}
-        <div className="mdp-hero-image-box">
-          {(!heroImage || !isImgLoaded) && (
-            <div className="mdp-hero-skeleton" aria-hidden="true" />
-          )}
-          {heroImage?.imageUrl && (
-            <img
-              ref={heroImgRef}
-              src={heroImage.imageUrl}
-              alt={heroImage.altText || mealTitle}
-              className={`mdp-hero-image ${isImgLoaded ? '' : 'img-loading'}`}
-              onLoad={() => setIsImgLoaded(true)}
-              onError={() => {
-                if (heroImage.imageUrl !== FALLBACK_MEAL_IMAGE) {
-                  markMealImageInvalid(primaryDishName);
-                  setHeroImage({
-                    imageUrl: FALLBACK_MEAL_IMAGE,
-                    imageSource: 'fallback',
-                    altText: mealTitle
-                  });
-                } else {
-                  setIsImgLoaded(true);
-                }
-              }}
-            />
-          )}
+        {/* Why This Meal Was Selected Highlight Card */}
+        <div className="mdp-selection-card">
+          <div className="mdp-selection-header">
+            <div className="mdp-selection-badge">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M12 16v-4" />
+                <path d="M12 8h.01" />
+              </svg>
+              <span>Why this meal was selected</span>
+            </div>
+            <span className="mdp-selection-target-tag">{dietLabel} · {kcal} kcal target</span>
+          </div>
+
+          <p className="mdp-selection-lead">{getSlotRationale()}</p>
+
+          <div className="mdp-selection-pillars">
+            <div className="mdp-selection-pillar">
+              <div className="mdp-pillar-dot green" />
+              <div className="mdp-pillar-body">
+                <strong>Protein Optimization:</strong> Provides {protein}g protein ({proteinCalPercent}% of energy) for tissue repair and high satiety.
+              </div>
+            </div>
+            <div className="mdp-selection-pillar">
+              <div className="mdp-pillar-dot amber" />
+              <div className="mdp-pillar-body">
+                <strong>Fiber & Digestion:</strong> Rich in dietary fiber ({fiber}g) to support gut microbiome balance and smooth glucose absorption.
+              </div>
+            </div>
+            <div className="mdp-selection-pillar">
+              <div className="mdp-pillar-dot dark" />
+              <div className="mdp-pillar-body">
+                <strong>Culinary Synergy:</strong> Combines fresh {mainName} with {baseName || sideName} tailored to your daily nutritional blueprint.
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* 3-Column Meta Strip: Prep Time | Cook Time | Servings */}
@@ -272,7 +255,7 @@ export default function MealDetailsPage({
         </div>
 
         {/* Section 1: Cooking Steps */}
-        <h2 className="mdp-section-title">Cooking Steps</h2>
+        <h2 className="mdp-section-title">Preparation Steps</h2>
         <div className="mdp-steps-list">
           {COOKING_STEPS.map(st => (
             <div key={st.step} className="mdp-step-card">

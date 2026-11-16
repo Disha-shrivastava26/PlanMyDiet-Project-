@@ -201,32 +201,61 @@ export default function WeeklyFeedbackPage({
   const proPct = weeklyTargetProtein > 0 ? Math.min(100, Math.round((displayProtein / weeklyTargetProtein) * 100)) : 0;
   const carbPct = weeklyTargetCarbs > 0 ? Math.min(100, Math.round((displayCarbs / weeklyTargetCarbs) * 100)) : 0;
 
-  // Extract representative dishes from plan for satisfaction rating
-  const extractedDishes = [];
-  if (plan?.days) {
-    plan.days.forEach((day) => {
-      (day.meals || []).forEach(m => {
-        const dishItem = m.items?.find(it => it.role === 'main' || it.role === 'complete') || m.items?.[0];
-        if (dishItem && !extractedDishes.some(d => d.name === dishItem.name)) {
-          extractedDishes.push({
-            id: dishItem.name.replace(/\s+/g, '-').toLowerCase(),
-            name: dishItem.name.replace(/\s*\([^)]*\)/g, '').trim(),
-            slot: (m.slot || 'lunch').charAt(0).toUpperCase() + (m.slot || 'lunch').slice(1),
-            tag: dishItem.role === 'main' ? 'High Protein' : dishItem.role === 'base' ? 'Grains' : 'Chef Pick'
-          });
-        }
-      });
-    });
-  }
+  // Extract ONLY yellow (User-Eaten / Substituted) meals from rhythmMatrix
+  const yellowDishesMap = new Map();
 
-  const sampleDishes = extractedDishes.slice(0, 4);
-  if (sampleDishes.length < 3) {
-    sampleDishes.push(
-      { id: 'poha', name: 'Maharashtra Poha', slot: 'Breakfast', tag: '15m prep' },
-      { id: 'dal', name: 'Homestyle Tarka Dhal', slot: 'Lunch', tag: 'High Fiber' },
-      { id: 'paneer', name: 'Paneer Bhurji & Roti', slot: 'Dinner', tag: 'High Protein' }
-    );
-  }
+  rhythmMatrix.forEach((daySlots) => {
+    daySlots.forEach((slotInfo) => {
+      if (slotInfo.status === 'user_eaten') {
+        const dishName = cleanDishName(slotInfo.dishName || 'Substituted Meal');
+        const key = dishName.toLowerCase().trim();
+        const dName = DAY_NAMES[slotInfo.dayIdx];
+        const dayFullNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+        const dayFullName = dayFullNames[slotInfo.dayIdx] || dName;
+        const slotLabel = slotInfo.slot.charAt(0).toUpperCase() + slotInfo.slot.slice(1);
+
+        if (!yellowDishesMap.has(key)) {
+          // Look up corresponding log to get image or custom details
+          const log = (effectiveFoodLogs || []).find(
+            l => Number(l.dayIdx) === Number(slotInfo.dayIdx) && l.slot === slotInfo.slot
+          );
+          yellowDishesMap.set(key, {
+            id: key.replace(/[^a-z0-9]+/g, '-'),
+            dishKey: key,
+            name: dishName,
+            slot: slotLabel,
+            slots: [slotLabel],
+            days: [dName],
+            fullOccasions: [`${dayFullName} ${slotLabel}`],
+            count: 1
+          });
+        } else {
+          const existing = yellowDishesMap.get(key);
+          existing.count += 1;
+          if (!existing.slots.includes(slotLabel)) {
+            existing.slots.push(slotLabel);
+          }
+          if (!existing.days.includes(dName)) {
+            existing.days.push(dName);
+          }
+          existing.fullOccasions.push(`${dayFullName} ${slotLabel}`);
+        }
+      }
+    });
+  });
+
+  const yellowDishes = Array.from(yellowDishesMap.values()).map(d => {
+    let metaLabel = '';
+    if (d.count === 1) {
+      metaLabel = `User-Eaten Meal — ${d.fullOccasions[0]}`;
+    } else {
+      metaLabel = `User-Eaten Meal — ${d.slots.join(', ')} · Eaten ${d.count}×`;
+    }
+    return {
+      ...d,
+      metaLabel
+    };
+  });
 
   // Interactive feedback states
   const [sensations, setSensations] = useState([
@@ -236,12 +265,26 @@ export default function WeeklyFeedbackPage({
   ]);
 
   const [budgetComfort, setBudgetComfort] = useState('budget_friendly');
-  const [dishVerdicts, setDishVerdicts] = useState({
-    [sampleDishes[0]?.id || 'poha']: 'cook_again',
-    [sampleDishes[1]?.id || 'dal']: 'cook_again',
-    [sampleDishes[2]?.id || 'paneer']: 'swap'
+  const [dishVerdicts, setDishVerdicts] = useState(() => {
+    try {
+      const storageKey = plan?.planId ? `planmydiet_dish_verdicts_${plan.planId}` : 'planmydiet_dish_verdicts';
+      const saved = localStorage.getItem(storageKey) || localStorage.getItem('planmydiet_dish_verdicts');
+      if (saved) return JSON.parse(saved);
+    } catch (e) {}
+
+    // IMPORTANT: Yellow dishes must NOT automatically default to keep!
+    // They start unselected ({}), requiring explicit user decision.
+    return {};
   });
-  const [notes, setNotes] = useState('');
+
+  const [notes, setNotes] = useState(() => {
+    try {
+      const storageKey = plan?.planId ? `planmydiet_feedback_notes_${plan.planId}` : 'planmydiet_feedback_notes';
+      return localStorage.getItem(storageKey) || '';
+    } catch (e) {
+      return '';
+    }
+  });
   const [submitting, setSubmitting] = useState(false);
   const [submittedMsg, setSubmittedMsg] = useState('');
 
@@ -251,22 +294,54 @@ export default function WeeklyFeedbackPage({
     );
   };
 
-  const toggleDishVerdict = (dishId) => {
-    setDishVerdicts(prev => ({
-      ...prev,
-      [dishId]: prev[dishId] === 'cook_again' ? 'swap' : 'cook_again'
-    }));
+  const setVerdictForDish = (dishId, verdict) => {
+    setDishVerdicts(prev => {
+      // If tapping the already selected verdict, toggle it off; otherwise select it
+      const nextVerdict = prev[dishId] === verdict ? null : verdict;
+      const next = { ...prev };
+      if (nextVerdict === null) {
+        delete next[dishId];
+      } else {
+        next[dishId] = nextVerdict;
+      }
+      try {
+        const storageKey = plan?.planId ? `planmydiet_dish_verdicts_${plan.planId}` : 'planmydiet_dish_verdicts';
+        localStorage.setItem(storageKey, JSON.stringify(next));
+        localStorage.setItem('planmydiet_dish_verdicts', JSON.stringify(next));
+      } catch (e) {}
+      return next;
+    });
   };
 
   const handleSubmit = async () => {
     setSubmitting(true);
+    // ONLY dishes explicitly marked keep become confirmed preferred dishes
+    const preferredDishes = yellowDishes
+      .filter(d => dishVerdicts[d.id] === 'keep' || dishVerdicts[d.id] === 'cook_again')
+      .map(d => d.name);
+
+    // Dishes explicitly marked swap become avoided dishes
+    const avoidDishes = yellowDishes
+      .filter(d => dishVerdicts[d.id] === 'swap')
+      .map(d => d.name);
+
     const feedbackPayload = {
       weekNumber,
       completionPct,
       sensations,
       budgetComfort,
       dishVerdicts,
+      preferredDishes,
+      avoidDishes,
+      yellowDishes: yellowDishes.map(d => ({
+        id: d.id,
+        name: d.name,
+        slot: d.slot,
+        count: d.count,
+        verdict: dishVerdicts[d.id] || 'unselected'
+      })),
       notes,
+      userWrittenFeedback: notes,
       completedAt: new Date().toISOString()
     };
 
@@ -275,9 +350,15 @@ export default function WeeklyFeedbackPage({
       const history = JSON.parse(localStorage.getItem('planmydiet_feedback_history') || '[]');
       history.push(feedbackPayload);
       localStorage.setItem('planmydiet_feedback_history', JSON.stringify(history));
+      localStorage.setItem('planmydiet_preferred_dishes', JSON.stringify(preferredDishes));
+      localStorage.setItem('planmydiet_avoid_dishes', JSON.stringify(avoidDishes));
+      localStorage.setItem('planmydiet_dish_verdicts', JSON.stringify(dishVerdicts));
+      if (plan?.planId) {
+        localStorage.setItem(`planmydiet_feedback_notes_${plan.planId}`, notes);
+      }
     } catch (e) {}
 
-    setSubmittedMsg('Your feedback has been submitted successfully! Crafting your Week 2 plan...');
+    setSubmittedMsg(`Your feedback has been submitted successfully! Crafting your Week ${weekNumber + 1} plan...`);
 
     if (onGenerateNextWeek) {
       setTimeout(async () => {
@@ -650,48 +731,99 @@ export default function WeeklyFeedbackPage({
             {/* Right Column: Dish Satisfaction */}
             <div className="wfp-tuning-right">
               <div className="wfp-card wfp-dish-card">
-                <h3 className="wfp-tuning-title">Dish Satisfaction</h3>
-                <p className="wfp-tuning-hint">Tweak the dishes that stay on rotation for next week:</p>
+                <div className="wfp-dish-card-header">
+                  <h3 className="wfp-tuning-title">Dish Satisfaction</h3>
+                  {yellowDishes.length > 0 && (
+                    <span className="wfp-yellow-count-badge">
+                      {yellowDishes.length} substitute {yellowDishes.length === 1 ? 'dish' : 'dishes'}
+                    </span>
+                  )}
+                </div>
+                <p className="wfp-tuning-hint">
+                  These are the dishes you chose instead of our recommendation. Should we keep them in your future meal rotation?
+                </p>
 
-                <div className="wfp-dish-list">
-                  {sampleDishes.map((dish) => {
-                    const verdict = dishVerdicts[dish.id] || 'cook_again';
-                    const isCookAgain = verdict === 'cook_again';
-                    return (
-                      <div key={dish.id} className="wfp-dish-item">
-                        <div className="wfp-dish-left">
-                          <div className="wfp-dish-thumb">
-                            <img src="/hero-food.png" alt={dish.name} />
-                          </div>
+                {yellowDishes.length === 0 ? (
+                  <div className="wfp-dish-empty">
+                    <div className="wfp-dish-empty-icon" aria-hidden="true">
+                      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" />
+                        <path d="M9 12l2 2 4-4" />
+                      </svg>
+                    </div>
+                    <h4 className="wfp-dish-empty-title">You followed your plan all week — no substitute meals to review.</h4>
+                    <p className="wfp-dish-empty-desc">
+                      Every logged meal matched your recommended plan. Next week's rotation will continue refining your personalized nutrition targets.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="wfp-dish-list">
+                    {yellowDishes.map((dish) => {
+                      const verdict = dishVerdicts[dish.id];
+                      const isKeep = verdict === 'keep' || verdict === 'cook_again';
+                      const isSwap = verdict === 'swap';
+
+                      return (
+                        <div key={dish.id} className="wfp-dish-item">
                           <div className="wfp-dish-info">
-                            <span className="wfp-dish-name">{dish.name}</span>
-                            <span className="wfp-dish-meta">{dish.slot} · {dish.tag}</span>
+                            <div className="wfp-dish-name-row">
+                              <h4 className="wfp-dish-name">{dish.name}</h4>
+                              {dish.count > 1 && (
+                                <span className="wfp-dish-count-tag">Eaten {dish.count}×</span>
+                              )}
+                            </div>
+                            <span className="wfp-dish-meta">{dish.metaLabel}</span>
+                          </div>
+
+                          <div className="wfp-dish-actions">
+                            <button
+                              type="button"
+                              className={`wfp-verdict-btn keep ${isKeep ? 'active' : ''}`}
+                              onClick={() => setVerdictForDish(dish.id, 'keep')}
+                              aria-pressed={isKeep}
+                              title="Keep this dish in future meal rotations"
+                            >
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                <polyline points="20 6 9 17 4 12" />
+                              </svg>
+                              <span>Keep for next week ✓</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              className={`wfp-verdict-btn swap ${isSwap ? 'active' : ''}`}
+                              onClick={() => setVerdictForDish(dish.id, 'swap')}
+                              aria-pressed={isSwap}
+                              title="Swap or avoid this dish in the next plan"
+                            >
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <polyline points="16 3 21 3 21 8" />
+                                <line x1="4" y1="20" x2="21" y2="3" />
+                                <polyline points="21 16 21 21 16 21" />
+                                <line x1="15" y1="15" x2="21" y2="21" />
+                              </svg>
+                              <span>Swap Next ⇄</span>
+                            </button>
                           </div>
                         </div>
+                      );
+                    })}
+                  </div>
+                )}
 
-                        <button
-                          type="button"
-                          className={`wfp-dish-verdict-btn ${isCookAgain ? 'cook-again' : 'swap'}`}
-                          onClick={() => toggleDishVerdict(dish.id)}
-                          title={`Click to switch between Cook Again and Swap`}
-                        >
-                          {isCookAgain ? 'Cook Again ✓' : 'Swap Next ⇄'}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Additional notes */}
+                {/* Additional notes & custom requests */}
                 <div className="wfp-notes-wrap">
                   <label className="wfp-notes-label" htmlFor="wfp-feedback-notes">
-                    Any specific ingredients or flavors you'd like more or less of? (optional)
+                    Any specific requests or adjustments for Week {weekNumber + 1}? (optional)
                   </label>
+                  <p className="wfp-notes-subhint">
+                    Share any recipe requests, budget targets, prep-time goals, or flavor preferences (e.g. cheaper breakfasts, meals under 20 mins, more paneer, less spicy).
+                  </p>
                   <textarea
                     id="wfp-feedback-notes"
                     className="wfp-notes-input"
-                    rows="2"
-                    placeholder="e.g. Loved cumin tempering, prefer less chilli for breakfast..."
+                    rows="3"
+                    placeholder="e.g. I want cheaper breakfasts and meals that take less than 20 minutes, more paneer curries..."
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                   />
@@ -717,21 +849,10 @@ export default function WeeklyFeedbackPage({
           <div className="wfp-week2-badge">READY FOR WEEK {weekNumber + 1}</div>
           <h2 className="wfp-week2-title">Your new weekly palette is ready</h2>
           <p className="wfp-week2-desc">
-            We've incorporated your portion feedback, prioritized fast weekday breakfasts, and curated seasonal student-friendly dinner recipes tailored to your grocery budget.
+            “We've incorporated your Week {weekNumber} feedback and preferences to create a personalized plan for your next week.”
           </p>
 
           <div className="wfp-week2-actions">
-            {onGrocery && (
-              <button
-                type="button"
-                className="wfp-btn-grocery"
-                onClick={onGrocery}
-                disabled={submitting}
-              >
-                Review Grocery Pantry
-              </button>
-            )}
-
             <button
               type="button"
               className="wfp-btn-generate"

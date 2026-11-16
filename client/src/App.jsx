@@ -704,10 +704,20 @@ export default function App() {
         body: JSON.stringify(feedbackData)
       }).catch(() => {});
 
-      // 2. Generate new week plan
+      // 2. Generate new week plan incorporating kept (preferred) and swapped (avoided) meals
+      const preferredDishes = feedbackData?.preferredDishes || [];
+      const avoidDishes = feedbackData?.avoidDishes || [];
+
       const generatedPlan = await call('/api/plan', {
         method: 'POST',
-        body: JSON.stringify({ ...a, isNextWeek: true })
+        body: JSON.stringify({
+          ...a,
+          isNextWeek: true,
+          preferredDishes,
+          avoidDishes,
+          userWrittenFeedback: feedbackData?.userWrittenFeedback || feedbackData?.notes || '',
+          feedback: feedbackData
+        })
       });
       setPlan(generatedPlan);
       planRef.current = generatedPlan;

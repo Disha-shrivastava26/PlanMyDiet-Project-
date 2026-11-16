@@ -77,16 +77,6 @@ db.exec(`
     FOREIGN KEY (session_id) REFERENCES sessions(id)
   );
 
-  CREATE TABLE IF NOT EXISTS image_cache (
-    recipe_key TEXT PRIMARY KEY,
-    recipe_name TEXT NOT NULL,
-    image_url TEXT NOT NULL,
-    image_source TEXT NOT NULL,
-    query_used TEXT,
-    alt_text TEXT,
-    created_at TEXT
-  );
-
   CREATE INDEX IF NOT EXISTS idx_plans_session ON plans(session_id, is_active);
   CREATE INDEX IF NOT EXISTS idx_food_logs_session ON food_logs(session_id, day_idx, slot);
   CREATE INDEX IF NOT EXISTS idx_food_logs_date ON food_logs(session_id, logged_at);
@@ -493,52 +483,4 @@ export function getFeedbacks(sessionId) {
     feedback: JSON.parse(r.feedback_json),
     createdAt: r.created_at
   }));
-}
-
-// --- Recipe Image Cache ---
-
-export function getCachedRecipeImage(recipeKey) {
-  if (!recipeKey) return null;
-  const row = db.prepare('SELECT * FROM image_cache WHERE recipe_key = ?').get(recipeKey);
-  if (!row) return null;
-  return {
-    recipeKey: row.recipe_key,
-    recipeName: row.recipe_name,
-    imageUrl: row.image_url,
-    imageSource: row.image_source,
-    queryUsed: row.query_used,
-    altText: row.alt_text,
-    createdAt: row.created_at
-  };
-}
-
-export function saveCachedRecipeImage(entry) {
-  if (!entry?.recipeKey || !entry?.imageUrl) return null;
-  const now = new Date().toISOString();
-  db.prepare(`
-    INSERT INTO image_cache (recipe_key, recipe_name, image_url, image_source, query_used, alt_text, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(recipe_key) DO UPDATE SET
-      recipe_name = excluded.recipe_name,
-      image_url = excluded.image_url,
-      image_source = excluded.image_source,
-      query_used = excluded.query_used,
-      alt_text = excluded.alt_text,
-      created_at = excluded.created_at
-  `).run(
-    entry.recipeKey,
-    entry.recipeName || '',
-    entry.imageUrl,
-    entry.imageSource || 'unsplash',
-    entry.queryUsed || '',
-    entry.altText || '',
-    now
-  );
-  return getCachedRecipeImage(entry.recipeKey);
-}
-
-export function deleteCachedRecipeImage(recipeKey) {
-  if (!recipeKey) return false;
-  const res = db.prepare('DELETE FROM image_cache WHERE recipe_key = ?').run(recipeKey);
-  return res.changes > 0;
 }

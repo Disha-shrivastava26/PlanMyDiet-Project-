@@ -17,14 +17,8 @@ import {
   getGroceryState,
   saveGroceryState,
   saveFeedback,
-  getFeedbacks,
-  getCachedRecipeImage
+  getFeedbacks
 } from './db.js';
-import {
-  resolveMealImage,
-  extractPrimaryDishName,
-  normalizeRecipeKey
-} from './imageService.js';
 
 function computeProfileHash(profile = {}) {
   const normalized = {
@@ -43,30 +37,6 @@ function computeProfileHash(profile = {}) {
       .sort()
   };
   return JSON.stringify(normalized);
-}
-
-function attachCachedMealImages(plan) {
-  if (!plan?.days) return plan;
-  return {
-    ...plan,
-    days: plan.days.map(day => ({
-      ...day,
-      meals: (day.meals || []).map(meal => {
-        if (meal.imageUrl) return meal;
-        const mainItem = meal.items?.find(x => x.role === 'main' || x.role === 'complete') || meal.items?.[0];
-        const key = normalizeRecipeKey(mainItem?.name || '');
-        const cached = getCachedRecipeImage(key);
-        if (cached && cached.imageSource === 'unsplash') {
-          return {
-            ...meal,
-            imageUrl: cached.imageUrl,
-            imageSource: cached.imageSource
-          };
-        }
-        return meal;
-      })
-    }))
-  };
 }
 
 const app = express();
@@ -112,7 +82,7 @@ app.get('/api/session', (req, res) => {
 
     res.json({
       session,
-      plan: activePlanObj?.plan ? attachCachedMealImages(activePlanObj.plan) : null,
+      plan: activePlanObj?.plan || null,
       planId: activePlanId,
       profileHash: planHash,
       isPlanStale,
@@ -155,7 +125,7 @@ app.get('/api/plan', (req, res) => {
     if (!active) {
       return res.status(404).json({ error: 'No active plan found' });
     }
-    res.json(attachCachedMealImages(active.plan));
+    res.json(active.plan);
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: 'Could not fetch plan' });
@@ -181,33 +151,67 @@ app.post('/api/plan', async (req, res) => {
 
     const profileHash = computeProfileHash(p);
     const t = targets(p);
-    const ex = (p.exclusions || []).map(x => String(x).toLowerCase());
-    const dishes = USABLE.filter(
+    const avoidDishes = (p.avoidDishes || []).map(x => String(x).toLowerCase().trim()).filter(Boolean);
+    const preferredDishes = (p.preferredDishes || []).map(x => String(x).toLowerCase().trim()).filter(Boolean);
+    const feedback = p.feedback || {};
+    const userWrittenFeedback = String(p.userWrittenFeedback || feedback.notes || feedback.userWrittenFeedback || '').trim();
+    const sensations = Array.isArray(feedback.sensations) ? feedback.sensations : [];
+    const budgetComfort = String(feedback.budgetComfort || '');
+
+    const ex = [...(p.exclusions || []), ...avoidDishes].map(x => String(x).toLowerCase().trim());
+    let dishes = USABLE.filter(
       d =>
         (OK[p.diet] || OK.nonveg).includes(d.diet) &&
         !d.allergens.some(a => ex.includes(a)) &&
         !ex.some(e => d.name.toLowerCase().includes(e))
     );
 
+    // Prioritize preferred dishes retained from user review
+    if (preferredDishes.length > 0) {
+      dishes.sort((a, b) => {
+        const aPref = preferredDishes.some(pref => a.name.toLowerCase().includes(pref));
+        const bPref = preferredDishes.some(pref => b.name.toLowerCase().includes(pref));
+        if (aPref && !bPref) return -1;
+        if (!aPref && bPref) return 1;
+        return 0;
+      });
+    }
+
     const C = {};
     for (const s of SLOTS) {
-      C[s] = combosFor(dishes, s, t);
+      C[s] = combosFor(dishes, s, t, preferredDishes);
       if (C[s].length < 7) {
         return res.status(422).json({ error: `Not enough ${s} meals for these filters` });
       }
     }
 
-    const sel = await arrange(C, t);
+    // Determine weekNumber (e.g. from existing active plan + 1 if generating next week)
+    const existing = getActivePlan(req.sessionId);
+    const weekNumber = isNextWeek ? ((existing?.weekNumber || 1) + 1) : 1;
+
+    const feedbackContext = {
+      weekNumber,
+      preferredDishes,
+      avoidDishes,
+      userWrittenFeedback,
+      sensations,
+      budgetComfort
+    };
+
+    const sel = await arrange(C, t, feedbackContext);
     const fullPlan = {
       profile: p,
       targets: t,
       days: assemble(C, sel),
-      usedFallback: sel.usedFallback
+      usedFallback: sel.usedFallback,
+      generationMeta: {
+        preferredDishes,
+        avoidDishes,
+        userWrittenFeedback,
+        sensations,
+        budgetComfort
+      }
     };
-
-    // Determine weekNumber (e.g. from existing active plan + 1 if generating next week)
-    const existing = getActivePlan(req.sessionId);
-    const weekNumber = isNextWeek && existing ? existing.weekNumber + 1 : 1;
 
     // Persist new versioned plan in DB (deactivates prior plans & resets grocery state)
     const saved = saveActivePlan(req.sessionId, fullPlan, weekNumber, profileHash);
@@ -218,7 +222,7 @@ app.post('/api/plan', async (req, res) => {
       activeRoute: { name: 'dashboard', dayIdx: 0 }
     });
 
-    res.json(attachCachedMealImages(saved.plan));
+    res.json(saved.plan);
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: 'Could not generate plan' });
@@ -356,73 +360,6 @@ app.post('/api/grocery', async (req, res) => {
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: 'Grocery failed' });
-  }
-});
-
-// 8. Dynamic Meal Image Lookup (Unsplash API proxy + SQLite Cache)
-app.get('/api/meal-image', async (req, res) => {
-  try {
-    const recipeName = String(req.query.name || req.query.query || '').trim();
-    const diet = String(req.query.diet || 'veg').trim();
-    const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
-
-    if (!recipeName) {
-      return res.json({
-        recipeKey: 'healthy-indian-meal',
-        recipeName: 'Indian Vegetarian Meal',
-        imageUrl: '/hero-food.png',
-        imageSource: 'fallback',
-        altText: 'Balanced Indian meal'
-      });
-    }
-
-    const result = await resolveMealImage({ recipeName, diet, refresh });
-    res.json(result);
-  } catch (e) {
-    console.error('Meal image lookup error:', e);
-    // Graceful fallback — never break dashboard or detail view
-    res.json({
-      recipeKey: 'healthy-indian-meal',
-      recipeName: String(req.query.name || 'Indian Meal'),
-      imageUrl: '/hero-food.png',
-      imageSource: 'fallback',
-      altText: 'Balanced Indian meal'
-    });
-  }
-});
-
-app.post('/api/meal-images/batch', async (req, res) => {
-  try {
-    const meals = Array.isArray(req.body?.meals) ? req.body.meals.slice(0, 25) : [];
-    const defaultDiet = String(req.body?.diet || 'veg');
-    const images = {};
-
-    const uniqueEntries = new Map();
-    for (const m of meals) {
-      const name = String(m?.recipeName || m?.name || '').trim();
-      if (!name) continue;
-      const key = normalizeRecipeKey(name);
-      if (!uniqueEntries.has(key)) {
-        uniqueEntries.set(key, { recipeName: name, diet: m?.diet || defaultDiet });
-      }
-    }
-
-    const entries = Array.from(uniqueEntries.entries());
-    // Resolve cleanly in small batches of 3 to stay friendly with Unsplash API concurrency limits
-    for (let idx = 0; idx < entries.length; idx += 3) {
-      const chunk = entries.slice(idx, idx + 3);
-      const settled = await Promise.all(
-        chunk.map(([, payload]) => resolveMealImage(payload))
-      );
-      chunk.forEach(([key], j) => {
-        images[key] = settled[j];
-      });
-    }
-
-    res.json({ images });
-  } catch (e) {
-    console.error('Batch meal images failed:', e);
-    res.json({ images: {} });
   }
 });
 

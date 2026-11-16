@@ -415,18 +415,19 @@
   gap: 5px;
 }
 
-/* SPACIOUS PREMIUM MEAL CARDS (145px - 175px Desktop) */
+/* SPACIOUS PREMIUM MEAL CARDS (TEXT-FIRST ARCHITECTURE) */
 .pd-meal-card {
   background: var(--pd-card);
   border: 1px solid var(--pd-border);
   border-radius: 20px;
-  padding: 18px 22px;
+  padding: 20px 24px;
   display: flex;
   gap: 20px;
   align-items: center;
+  justify-content: space-between;
   box-shadow: 0 4px 16px rgba(19, 54, 38, 0.03);
   transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
-  min-height: 155px;
+  min-height: 125px;
   box-sizing: border-box;
   cursor: pointer;
   position: relative;
@@ -435,97 +436,86 @@
 .pd-meal-card:hover {
   transform: translateY(-2px);
   box-shadow: 0 8px 26px rgba(19, 54, 38, 0.07);
-  border-color: rgba(19, 54, 38, 0.16);
+  border-color: rgba(19, 54, 38, 0.18);
 }
 
 /* COMPLETED MEAL STATE */
 .pd-meal-card.meal-completed {
   background-color: #F8F5EE;
   border-color: #E2DBD0;
-  opacity: 0.88;
+  opacity: 0.92;
 }
 
 .pd-meal-card.meal-completed:hover {
   opacity: 1;
+  border-color: rgba(19, 54, 38, 0.22);
 }
 
 .pd-meal-card.meal-completed .pd-meal-title {
-  color: #4A5D52;
-  text-decoration: line-through;
-  text-decoration-color: rgba(74, 93, 82, 0.45);
+  color: #354E41;
 }
 
 .pd-meal-card.meal-completed .pd-meal-desc {
   color: #7D8881;
 }
 
-/* LEFT: LARGER FOOD IMAGE (124px x 124px) */
-.pd-meal-thumb-container {
-  width: 124px;
-  min-width: 124px;
-  height: 124px;
-  border-radius: 14px;
-  overflow: hidden;
-  position: relative;
-  flex-shrink: 0;
-  background-color: #EFE8DC;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+/* MAIN CONTENT (TEXT-FIRST) */
+.pd-meal-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
 }
 
-.pd-meal-thumb-container img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-  transition: transform 0.3s ease, opacity 0.25s ease;
-}
-
-.pd-meal-thumb-container img.img-loading {
-  opacity: 0;
-}
-
-.pd-thumb-skeleton {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, #EFE8DC 25%, #F8F4EC 50%, #EFE8DC 75%);
-  background-size: 200% 100%;
-  animation: pdImgShimmer 1.4s ease-in-out infinite;
-  z-index: 1;
-}
-
-@keyframes pdImgShimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
-}
-
-.pd-meal-card:hover .pd-meal-thumb-container img {
-  transform: scale(1.04);
-}
-
-.pd-thumb-done-overlay {
-  position: absolute;
-  inset: 0;
-  background: rgba(19, 54, 38, 0.45);
-  backdrop-filter: blur(2px);
+.pd-meal-header-row {
   display: flex;
   align-items: center;
-  justify-content: center;
-  border-radius: 14px;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
-.pd-prep-badge {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(6px);
+.pd-meal-slot-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background-color: #FAF5ED;
+  border: 1px solid var(--pd-border);
   border-radius: 9999px;
-  padding: 3px 8px;
-  font-size: 9.5px;
+  padding: 3px 10px;
+}
+
+.pd-slot-icon {
+  font-size: 12px;
+  line-height: 1;
+}
+
+.pd-slot-name {
+  font-size: 10.5px;
   font-weight: 800;
-  letter-spacing: 0.06em;
-  color: var(--pd-green);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+  letter-spacing: 0.08em;
+  color: var(--pd-rust);
+}
+
+.pd-meal-prep-tag {
+  font-size: 11px;
+  font-weight: 700;
+  color: #695E4F;
+  letter-spacing: 0.02em;
+}
+
+.pd-meal-status-pill.completed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background-color: #C2EBD4;
+  color: #133626;
+  border: 1px solid #9CD7B7;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  letter-spacing: 0.03em;
 }
 
 /* MIDDLE: DETAILS & MACROS */
@@ -1208,14 +1198,8 @@
   }
 
   .pd-meal-card {
-    padding: 16px;
+    padding: 16px 18px;
     gap: 16px;
-  }
-
-  .pd-meal-thumb-container {
-    width: 105px;
-    min-width: 105px;
-    height: 105px;
   }
 }
 
@@ -1238,11 +1222,6 @@
     align-items: flex-start;
     padding: 16px;
     min-height: auto;
-  }
-
-  .pd-meal-thumb-container {
-    width: 100%;
-    height: 160px;
   }
 
   .pd-meal-right {
