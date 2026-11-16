@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { apiUrl } from './apiConfig';
 import './FoodLogModal.css';
 
 export default function FoodLogModal({
@@ -57,7 +58,7 @@ export default function FoodLogModal({
     searchTimeoutRef.current = setTimeout(async () => {
       setSearching(true);
       try {
-        const res = await fetch(`/api/dishes/search?q=${encodeURIComponent(searchQuery.trim())}`);
+        const res = await fetch(apiUrl(`/api/dishes/search?q=${encodeURIComponent(searchQuery.trim())}`));
         const data = await res.json();
         setSearchResults(Array.isArray(data) ? data : []);
       } catch (err) {

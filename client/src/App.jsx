@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { apiUrl } from './apiConfig';
 import LandingPage from './LandingPage';
 import PlanDashboard from './PlanDashboard';
 import QuestionnaireNav from './QuestionnaireNav';
@@ -267,7 +268,7 @@ export default function App() {
           setRegenerationError('');
           resetTrackingAndGroceryState();
           // Notify server to deactivate stale plan immediately
-          fetch('/api/plan/invalidate', {
+          fetch(apiUrl('/api/plan/invalidate'), {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -289,7 +290,7 @@ export default function App() {
       ...(opt.headers || {}),
       'X-Session-Id': sessionId
     };
-    const r = await fetch(url, { ...opt, headers });
+    const r = await fetch(apiUrl(url), { ...opt, headers });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || `Request failed with status ${r.status}`);
     return j;

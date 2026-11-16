@@ -40,7 +40,13 @@ function computeProfileHash(profile = {}) {
 }
 
 const app = express();
-app.use(cors(), express.json({ limit: '1mb' }));
+app.use(cors({
+  origin: true,
+  credentials: true,
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Session-Id', 'x-session-id'],
+  exposedHeaders: ['X-Session-Id', 'x-session-id']
+}));
+app.use(express.json({ limit: '1mb' }));
 
 const OK = {
   veg: ['vegan', 'vegetarian', 'eggetarian'],
