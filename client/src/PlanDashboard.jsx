@@ -778,7 +778,7 @@ export default function PlanDashboard({
                     {hasDayLogs ? (
                       <>
                         <span className="pd-metric-values">{dayProtein}g / {T.proteinG}g target</span>
-                        <span className="pd-metric-rem muted">
+                        <span className="pd-metric-rem rust">
                           {Math.max(0, T.proteinG - dayProtein)}G REMAINING
                         </span>
                       </>
@@ -816,7 +816,7 @@ export default function PlanDashboard({
                     {hasDayLogs ? (
                       <>
                         <span className="pd-metric-values">{dayCarbs}g / {targetCarbs}g target</span>
-                        <span className="pd-metric-rem muted">
+                        <span className="pd-metric-rem rust">
                           {Math.max(0, targetCarbs - dayCarbs)}G REMAINING
                         </span>
                       </>

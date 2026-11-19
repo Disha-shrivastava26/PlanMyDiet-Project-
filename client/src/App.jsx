@@ -290,10 +290,24 @@ export default function App() {
       ...(opt.headers || {}),
       'X-Session-Id': sessionId
     };
-    const r = await fetch(apiUrl(url), { ...opt, headers });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || `Request failed with status ${r.status}`);
-    return j;
+    try {
+      const r = await fetch(apiUrl(url), { ...opt, headers });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        const errorMsg =
+          j.error ||
+          (r.status === 500
+            ? 'Backend server is not running or unreachable (port 5000). Please check that the server is started.'
+            : `Request failed with status ${r.status}`);
+        throw new Error(errorMsg);
+      }
+      return j;
+    } catch (err) {
+      if (err.name === 'TypeError' || err.message?.includes('Failed to fetch')) {
+        throw new Error('Cannot connect to backend server. Please verify the server is running on port 5000.');
+      }
+      throw err;
+    }
   }, []);
 
   // Navigate explicitly to Landing / Home page
