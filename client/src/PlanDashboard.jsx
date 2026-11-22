@@ -46,6 +46,7 @@ export default function PlanDashboard({
   d = 0,
   setD,
   onGrocery,
+  onOpenFunCorner,
   onBack,
   busy = false,
   groceryMeals = [],
@@ -77,14 +78,12 @@ export default function PlanDashboard({
     }
   });
 
-  const [swapOverrides, setSwapOverrides] = useState({});
   const [logModalData, setLogModalData] = useState(null); // { meal, log }
 
   // Reset completion cache and per-plan UI states cleanly whenever plan version changes
   useEffect(() => {
     if (!plan?.planId) {
       setCompletedMeals({});
-      setSwapOverrides({});
       setLogModalData(null);
       return;
     }
@@ -94,7 +93,6 @@ export default function PlanDashboard({
     } catch (e) {
       setCompletedMeals({});
     }
-    setSwapOverrides({});
     setLogModalData(null);
   }, [plan?.planId]);
 
@@ -210,14 +208,6 @@ export default function PlanDashboard({
     );
   }
 
-  // Swap simulation: rotate dish order
-  const handleSwap = (slot) => {
-    setSwapOverrides((prev) => ({
-      ...prev,
-      [`${d}-${slot}`]: (prev[`${d}-${slot}`] || 0) + 1
-    }));
-  };
-
   // Weekly calculations
   const weeklyKcal = T.kcal * 7;
   const targetCarbs = Math.round((T.kcal * 0.5) / 4);
@@ -300,6 +290,19 @@ export default function PlanDashboard({
           </button>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            {/* Direct Fun Corner Button */}
+            {onOpenFunCorner && (
+              <button
+                type="button"
+                onClick={onOpenFunCorner}
+                className="pd-top-funcorner-btn"
+                title="Open Fun Corner — Daily Food Wisdom"
+              >
+                <span className="pd-sparkle-star">✦</span>
+                <span>Fun Corner</span>
+              </button>
+            )}
+
             {isAllWeekCompleted && onOpenFeedback && !isRegenerating && (
               <button
                 onClick={onOpenFeedback}
@@ -635,23 +638,6 @@ export default function PlanDashboard({
                           <span>Recipe</span>
                         </button>
                       )}
-
-                      <span className="pd-action-sep">·</span>
-                      <button
-                        className="pd-action-link swap"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleSwap(slot);
-                        }}
-                      >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                          <polyline points="16 3 21 3 21 8" />
-                          <line x1="4" y1="20" x2="21" y2="3" />
-                          <polyline points="8 21 3 21 3 16" />
-                          <line x1="20" y1="4" x2="3" y2="21" />
-                        </svg>
-                        <span>Swap</span>
-                      </button>
 
                       <span className="pd-action-sep">·</span>
                       {(() => {

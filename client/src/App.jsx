@@ -9,6 +9,7 @@ import PlanReadyLoadingPage from './PlanReadyLoadingPage';
 import WeeklyGoalPage from './WeeklyGoalPage';
 import GroceryListPage from './GroceryListPage';
 import WeeklyFeedbackPage from './WeeklyFeedbackPage';
+import FunCornerPage from './FunCornerPage';
 import './Questionnaire.css';
 
 const STEPS = [
@@ -173,6 +174,7 @@ export default function App() {
 
   // Grocery State
   const [showGrocery, setShowGrocery] = useState(false);
+  const [showFunCorner, setShowFunCorner] = useState(false);
   const [groceryMeals, setGroceryMeals] = useState(() => {
     try {
       const saved = localStorage.getItem('planmydiet_grocery_meals');
@@ -314,6 +316,7 @@ export default function App() {
   const navigateHome = useCallback(() => {
     setShowHome(true);
     setShowGrocery(false);
+    setShowFunCorner(false);
     setShowFeedback(false);
     setShowWeeklyGoal(false);
     setShowLoading(false);
@@ -330,6 +333,9 @@ export default function App() {
 
     if (primary === 'home' || primary === 'landing') {
       return { view: 'home' };
+    }
+    if (primary === 'fun-corner' || primary === 'funcorner') {
+      return { view: 'fun-corner' };
     }
     if (primary === 'grocery') {
       return { view: 'grocery' };
@@ -417,25 +423,36 @@ export default function App() {
     if (route.view === 'home') {
       setShowHome(true);
       setShowGrocery(false);
+      setShowFunCorner(false);
       setShowFeedback(false);
       setShowWeeklyGoal(false);
       setShowLoading(false);
       setViewingMeal(null);
       setI(-1);
+    } else if (route.view === 'fun-corner') {
+      setShowHome(false);
+      setShowFunCorner(true);
+      setShowGrocery(false);
+      setShowFeedback(false);
+      setShowWeeklyGoal(false);
+      setViewingMeal(null);
     } else if (route.view === 'grocery') {
       setShowHome(false);
+      setShowFunCorner(false);
       setShowGrocery(true);
       setShowFeedback(false);
       setShowWeeklyGoal(false);
       setViewingMeal(null);
     } else if (route.view === 'feedback') {
       setShowHome(false);
+      setShowFunCorner(false);
       setShowFeedback(true);
       setShowGrocery(false);
       setShowWeeklyGoal(false);
       setViewingMeal(null);
     } else if (route.view === 'goal') {
       setShowHome(false);
+      setShowFunCorner(false);
       if (planIsStale && hasValidPlanProfile(aRef.current)) {
         setShowWeeklyGoal(false);
         setViewingMeal(null);
@@ -450,6 +467,7 @@ export default function App() {
       setViewingMeal(null);
     } else if (route.view === 'recipe') {
       setShowHome(false);
+      setShowFunCorner(false);
       setShowGrocery(false);
       setShowFeedback(false);
       setShowWeeklyGoal(false);
@@ -470,6 +488,7 @@ export default function App() {
       }
     } else if (route.view === 'dashboard') {
       setShowHome(false);
+      setShowFunCorner(false);
       setShowGrocery(false);
       setShowFeedback(false);
       setShowWeeklyGoal(false);
@@ -482,6 +501,7 @@ export default function App() {
       }
     } else if (route.view === 'questionnaire') {
       setShowHome(false);
+      setShowFunCorner(false);
       setShowGrocery(false);
       setShowFeedback(false);
       setShowWeeklyGoal(false);
@@ -489,6 +509,7 @@ export default function App() {
       setI(Math.max(0, Math.min(STEPS.length - 1, route.stepIdx)));
     } else if (route.view === 'landing') {
       setShowHome(false);
+      setShowFunCorner(false);
       setShowGrocery(false);
       setShowFeedback(false);
       setShowWeeklyGoal(false);
@@ -604,6 +625,7 @@ export default function App() {
     !sessionRestoring &&
     !showHome &&
     !showGrocery &&
+    !showFunCorner &&
     !showLoading &&
     !showWeeklyGoal &&
     !showFeedback &&
@@ -931,6 +953,29 @@ export default function App() {
     );
   }
 
+  // 1b. Fun Corner View
+  if (showFunCorner) {
+    return (
+      <FunCornerPage
+        plan={plan}
+        foodLogs={foodLogs}
+        currentDayIdx={d}
+        onBack={() => {
+          setShowFunCorner(false);
+          window.location.hash = `#/dashboard/${d}`;
+        }}
+        onNavigateDashboard={() => {
+          setShowFunCorner(false);
+          window.location.hash = `#/dashboard/${d}`;
+        }}
+        onOpenLogModal={() => {
+          setShowFunCorner(false);
+          window.location.hash = `#/dashboard/${d}`;
+        }}
+      />
+    );
+  }
+
   // 2. Loading & Plan Creation Milestone Page
   if (showLoading) {
     return (
@@ -966,6 +1011,10 @@ export default function App() {
         }}
         onGrocery={() => {
           window.location.hash = '#/grocery';
+        }}
+        onOpenFunCorner={() => {
+          setShowFunCorner(true);
+          window.location.hash = '#/fun-corner';
         }}
         onBack={() => {
           setShowWeeklyGoal(false);
@@ -1098,6 +1147,10 @@ export default function App() {
         }}
         onGrocery={() => {
           window.location.hash = '#/grocery';
+        }}
+        onOpenFunCorner={() => {
+          setShowFunCorner(true);
+          window.location.hash = '#/fun-corner';
         }}
         onBack={() => {
           if (plan) {

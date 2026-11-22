@@ -140,17 +140,6 @@ export default function MealDetailsPage({
   return (
     <div className="mdp-wrapper">
       <div className="mdp-container">
-        {/* Top Back to Plan Pill */}
-        <div>
-          <button className="mdp-top-back-btn" onClick={onBack} title="Back to Plan">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="19" y1="12" x2="5" y2="12" />
-              <polyline points="12 19 5 12 12 5" />
-            </svg>
-            <span>Back to Plan</span>
-          </button>
-        </div>
-
         {/* Sub-Header Row: ← Back to Dashboard | • Monday · Dinner */}
         <div className="mdp-subheader-row">
           <button className="mdp-breadcrumb-link" onClick={onBack}>

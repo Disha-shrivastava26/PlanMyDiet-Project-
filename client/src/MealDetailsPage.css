@@ -13,29 +13,6 @@
   margin: 0 auto;
 }
 
-/* TOP BACK TO PLAN PILL */
-.mdp-top-back-btn {
-  background-color: #F3EDE4;
-  border: 1px solid #EAE1D2;
-  border-radius: 9999px;
-  padding: 6px 18px;
-  font-family: 'Manrope', sans-serif;
-  font-size: 12px;
-  font-weight: 700;
-  color: #133626;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 20px;
-}
-
-.mdp-top-back-btn:hover {
-  background-color: #ECE5DB;
-  transform: translateX(-2px);
-}
-
 /* SUB-HEADER ROW */
 .mdp-subheader-row {
   display: flex;

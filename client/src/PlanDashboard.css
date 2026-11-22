@@ -661,14 +661,6 @@
   transform: translateY(-1px);
 }
 
-.pd-action-link.swap {
-  color: var(--pd-rust);
-}
-
-.pd-action-link.swap:hover {
-  color: var(--pd-green);
-}
-
 .pd-action-link.grocery {
   color: var(--pd-green);
 }
@@ -1373,6 +1365,35 @@
 .pd-top-feedback-btn:hover {
   background-color: #82341B;
   transform: translateY(-1px);
+}
+
+/* TOP FUN CORNER DIRECT PILL */
+.pd-top-funcorner-btn {
+  background: linear-gradient(135deg, #FDF1EB 0%, #F9ECE4 100%);
+  border: 1px solid #F5DDD1;
+  color: var(--pd-rust);
+  font-family: 'Manrope', sans-serif;
+  font-weight: 800;
+  font-size: 12.5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 9999px;
+  transition: all 0.15s ease;
+  box-shadow: 0 2px 8px rgba(156, 63, 34, 0.08);
+}
+
+.pd-top-funcorner-btn:hover {
+  background: #FCE8DE;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(156, 63, 34, 0.14);
+}
+
+.pd-sparkle-star {
+  color: var(--pd-rust);
+  font-size: 13px;
 }
 
 .pd-meals-feedback-btn {
