@@ -1,11 +1,6 @@
 import React, { useState } from 'react';
-import { extractMealIngredients } from './groceryUtils';
+import { getMealRecipeData, cleanDishName } from './recipeData.js';
 import './MealDetailsPage.css';
-
-function cleanDishName(name) {
-  if (!name) return '';
-  return String(name).replace(/\s*\([^)]*\)/g, '').trim();
-}
 
 function getPrimaryDishName(meal, customTitle = '') {
   if (customTitle) return cleanDishName(customTitle);
@@ -63,16 +58,16 @@ export default function MealDetailsPage({
   const fiber = Math.round(carbs * 0.18 || 7);
   const proteinCalPercent = kcal > 0 ? Math.round((protein * 4 / kcal) * 100) : 20;
 
-  // Nutritional selection rationale based on meal slot & profile
+  // Simple, honest meal slot description (no medical or exaggerated claims)
   const getSlotRationale = () => {
     switch (slot) {
       case 'breakfast':
-        return `Energizing Morning Fuel: Formulated with complex carbohydrates and ${protein}g bioavailable protein to replenish glycogen, stabilize morning cortisol, and provide sustained focus without blood sugar spikes.`;
+        return `Breakfast: A balanced meal with ${kcal} kcal and ${protein}g protein to kickstart your day.`;
       case 'lunch':
-        return `Midday Metabolic Anchor: Supplies ${kcal} balanced calories with steady-release carbohydrates to prevent post-meal fatigue, power your afternoon activity, and maintain healthy glycemic control.`;
+        return `Lunch: A wholesome meal providing ${kcal} kcal and ${protein}g protein to keep you active.`;
       case 'dinner':
       default:
-        return `Evening Restorative Balance: Thoughtfully proportioned at ${kcal} calories and ${protein}g protein to foster muscle repair and cellular recovery overnight without causing digestive heaviness before sleep.`;
+        return `Dinner: A light, satisfying dinner with ${kcal} kcal and ${protein}g protein.`;
     }
   };
 
@@ -83,36 +78,10 @@ export default function MealDetailsPage({
     eggetarian: 'Eggetarian'
   }[diet] || 'Plant-Forward';
 
-  // Dynamic cooking steps
-  const COOKING_STEPS = [
-    {
-      step: 1,
-      title: 'Aroma Tempering',
-      time: '2 mins',
-      desc: 'Heat a small dash of cold-pressed oil over medium heat. Crackle cumin or mustard seeds, then gently sauté aromatics until translucent and fragrant.'
-    },
-    {
-      step: 2,
-      title: 'Vegetable & Spice Infusion',
-      time: '4 mins',
-      desc: 'Add seasonal vegetables alongside ground turmeric, coriander, and mild spices. Cook on low heat to preserve vital micronutrients and release deep flavors.'
-    },
-    {
-      step: 3,
-      title: `${mainName} Simmer`,
-      time: '5 mins',
-      desc: `Incorporate fresh ${mainName.toLowerCase()}. Simmer briefly on gentle heat so flavors marry thoroughly while maintaining ideal texture and bioavailability.`
-    },
-    {
-      step: 4,
-      title: `Pair with ${baseName} & Plate`,
-      time: '2 mins',
-      desc: `Warm ${baseName.toLowerCase()} evenly on a dry griddle. Plate warm alongside ${sideName.toLowerCase()} for a wholesome, mindful meal.`
-    }
-  ];
-
-  // Exact 1-serving ingredient list matching grocery calculation
-  const ingredientsList = extractMealIngredients(meal, dayName, mealKey);
+  // Single source of truth for both recipe ingredients and student-friendly cooking steps
+  const mealRecipe = getMealRecipeData(meal, dayName, mealKey);
+  const ingredientsList = mealRecipe.ingredients || [];
+  const COOKING_STEPS = mealRecipe.steps || [];
 
   const handleAddGrocery = () => {
     if (isAlreadyInGrocery) {

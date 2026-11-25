@@ -172,10 +172,8 @@ export async function arrange(C, t, feedbackContext = {}) {
   return { usedFallback: true, days };
 }
 export const assemble=(C,sel)=>sel.days.map((d,i)=>{const meals=d.meals.map(m=>{const c=C[m.slot].find(x=>x.id===m.comboId);return{slot:m.slot,totals:round(c.tot),items:c.dishes.map(x=>({dishId:String(x.id),name:x.name,role:x.role,servingGrams:x.servingGrams,...round(nut(x))}))}});return{day:i+1,theme:d.theme||'',meals,dayTotals:round(sum(meals.map(m=>m.totals)))}});
-export async function grocery(plan){
- const names=new Map();plan.days.forEach(d=>d.meals.forEach(m=>m.items.forEach(i=>names.set(i.dishId,i.name))));let rec=[];
- if(process.env.GEMINI_API_KEY)try{rec=(await ask('For ONE serving of each Indian dish list ingredients with realistic quantities. Units only g, ml, tsp, tbsp, piece. Return JSON {"items":[{"dishId":"","ingredients":[{"name":"","qty":0,"unit":""}]}]}.\n'+[...names].map(([id,n])=>id+'|'+n).join('\n'))).items||[]}catch(e){console.error('grocery AI failed',e.message)}
- const by=Object.fromEntries(rec.map(r=>[r.dishId,r.ingredients||[]])),acc={},norm=n=>String(n).toLowerCase().replace(/\b(chopped|diced|sliced|fresh|small|medium|large|finely|crushed|ground|boiled)\b/g,'').replace(/[^a-z ]/g,'').trim().replace(/s$/,'');
- plan.days.forEach(d=>d.meals.forEach(m=>m.items.forEach(i=>{for(let{name,qty,unit}of by[i.dishId]||[]){if(!(qty>0))continue;if(unit==='kg'){qty*=1000;unit='g'}if(unit==='l'){qty*=1000;unit='ml'}const k=norm(name)+'|'+unit;acc[k]??={name:norm(name),qty:0,unit,meals:0};acc[k].qty+=qty;acc[k].meals++}})));
- const list=Object.values(acc).map(x=>({...x,qty:Math.round(x.qty*10)/10})).sort((a,b)=>a.name.localeCompare(b.name));
- return list.length?list:[...names.values()].map(n=>({name:n,qty:null,unit:'',meals:1}))}
+export async function grocery(plan) {
+  const names = new Map();
+  plan.days.forEach(d => d.meals.forEach(m => m.items.forEach(i => names.set(i.dishId, i.name))));
+  return [...names.values()].map(n => ({ name: n, qty: null, unit: '', meals: 1 }));
+}
