@@ -1,8 +1,8 @@
 # PlanMyDiet
 
-> AI-powered personalized vegetarian meal planning and nutrition tracking application.
+> AI-powered personalized  meal planning and nutrition tracking application.
 
-PlanMyDiet crafts personalized, culturally grounded 7-day Indian vegetarian meal plans tailored to individual biometric baselines, lifestyle rhythms, and dietary preferences. It integrates Google Gemini AI for smart recipe curation, real-time nutrient calculation, dynamic food logging, an empty-start grocery pantry with serving scalers, and seamless session persistence.
+PlanMyDiet crafts personalized, culturally grounded 7-day Indian  meal plans tailored to individual biometric baselines, lifestyle rhythms, and dietary preferences. It integrates Gemini 2.5 flash for smart recipe curation, real-time nutrient calculation, dynamic food logging, an empty-start grocery pantry with serving scalers, fun corner to learn facts about about nutrition and seamless session persistence.
 
 ---
 
@@ -19,7 +19,7 @@ PlanMyDiet crafts personalized, culturally grounded 7-day Indian vegetarian meal
 
 - **Interactive Weekly Meal Dashboard**:
   - Day-by-day navigation (Monday through Sunday) with visual meal cards and course categorization.
-  - Swap dish functionality to tailor individual meal components.
+  - Update dish functionality to tailor individual meal components.
   - Visual completion tracking with day check-badges.
 
 - **Detailed Recipe & Culinary Instruction Pages**:
